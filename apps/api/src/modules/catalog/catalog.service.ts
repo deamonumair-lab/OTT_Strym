@@ -1,0 +1,189 @@
+import { Injectable, NotFoundException } from '@nestjs/common';
+import { ContentLane, Prisma, VideoStatus, VideoType } from '@prisma/client';
+import { PrismaService } from '../../prisma/prisma.module';
+
+const VIDEO_CARD_INCLUDE = {
+  channel: { select: { id: true, name: true, slug: true, isVerified: true } },
+  season: {
+    select: {
+      id: true,
+      seasonNumber: true,
+      series: { select: { id: true, title: true, slug: true } },
+    },
+  },
+  categories: { include: { category: { select: { id: true, name: true, slug: true } } } },
+  tags: { include: { tag: { select: { id: true, name: true, slug: true } } } },
+  talentCredits: {
+    orderBy: { billingOrder: 'asc' as const },
+    include: {
+      talent: { select: { id: true, name: true, slug: true, roleType: true, status: true, avatarUrl: true } },
+    },
+  },
+};
+
+@Injectable()
+export class CatalogService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async getCuratedTaxonomy() {
+    const [categories, tags] = await Promise.all([
+      this.prisma.category.findMany({
+        where: { isActive: true },
+        orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+      }),
+      this.prisma.tag.findMany({
+        where: { isActive: true },
+        orderBy: { name: 'asc' },
+      }),
+    ]);
+    return { categories, tags };
+  }
+
+  async getPremiumCatalog() {
+    const [movies, series, featuredEpisodes] = await Promise.all([
+      this.prisma.video.findMany({
+        where: {
+          lane: ContentLane.PREMIUM_CATALOG,
+          type: VideoType.MOVIE,
+          status: VideoStatus.PUBLISHED,
+        },
+        include: VIDEO_CARD_INCLUDE,
+        orderBy: { publishedAt: 'desc' },
+      }),
+      this.prisma.series.findMany({
+        where: {
+          lane: ContentLane.PREMIUM_CATALOG,
+          status: VideoStatus.PUBLISHED,
+        },
+        include: {
+          channel: { select: { id: true, name: true, slug: true } },
+          categories: { include: { category: true } },
+          tags: { include: { tag: true } },
+          seasons: {
+            orderBy: { seasonNumber: 'asc' },
+            include: {
+              episodes: {
+                where: { status: VideoStatus.PUBLISHED },
+                orderBy: { episodeNumber: 'asc' },
+                include: VIDEO_CARD_INCLUDE,
+              },
+            },
+          },
+        },
+        orderBy: { createdAt: 'desc' },
+      }),
+      this.prisma.video.findMany({
+        where: {
+          lane: ContentLane.PREMIUM_CATALOG,
+          type: VideoType.EPISODE,
+          status: VideoStatus.PUBLISHED,
+        },
+        include: VIDEO_CARD_INCLUDE,
+        orderBy: { publishedAt: 'desc' },
+        take: 12,
+      }),
+    ]);
+
+    return {
+      lane: ContentLane.PREMIUM_CATALOG,
+      movies,
+      series,
+      featuredEpisodes,
+    };
+  }
+
+  async getYoungTalentCatalog() {
+    const shortFilms = await this.prisma.video.findMany({
+      where: {
+        lane: ContentLane.YOUNG_TALENT,
+        type: VideoType.SHORT_FILM,
+        status: VideoStatus.PUBLISHED,
+      },
+      include: VIDEO_CARD_INCLUDE,
+      orderBy: { publishedAt: 'desc' },
+    });
+
+    return {
+      lane: ContentLane.YOUNG_TALENT,
+      shortFilms,
+    };
+  }
+
+  async searchCatalog(params: {
+    q?: string;
+    lane?: ContentLane;
+    type?: VideoType;
+    categoryId?: string;
+    tagId?: string;
+    talentId?: string;
+  }) {
+    const where: Prisma.VideoWhereInput = {
+      status: VideoStatus.PUBLISHED,
+      ...(params.lane ? { lane: params.lane } : {}),
+      ...(params.type ? { type: params.type } : {}),
+      ...(params.q
+        ? {
+            OR: [
+              { title: { contains: params.q, mode: 'insensitive' } },
+              { synopsis: { contains: params.q, mode: 'insensitive' } },
+            ],
+          }
+        : {}),
+      ...(params.categoryId
+        ? { categories: { some: { categoryId: params.categoryId } } }
+        : {}),
+      ...(params.tagId ? { tags: { some: { tagId: params.tagId } } } : {}),
+      ...(params.talentId
+        ? { talentCredits: { some: { talentId: params.talentId } } }
+        : {}),
+    };
+
+    const items = await this.prisma.video.findMany({
+      where,
+      include: VIDEO_CARD_INCLUDE,
+      orderBy: [{ viewCount: 'desc' }, { publishedAt: 'desc' }],
+      take: 40,
+    });
+
+    return { total: items.length, items };
+  }
+
+  async getSeriesBySlug(slug: string) {
+    const series = await this.prisma.series.findUnique({
+      where: { slug },
+      include: {
+        channel: { select: { id: true, name: true, slug: true, isVerified: true } },
+        categories: { include: { category: true } },
+        tags: { include: { tag: true } },
+        seasons: {
+          orderBy: { seasonNumber: 'asc' },
+          include: {
+            episodes: {
+              where: { status: VideoStatus.PUBLISHED },
+              orderBy: { episodeNumber: 'asc' },
+              include: VIDEO_CARD_INCLUDE,
+            },
+          },
+        },
+      },
+    });
+    if (!series) throw new NotFoundException('Series not found');
+    return series;
+  }
+
+  async getVideoDetail(idOrSlug: string) {
+    const video = await this.prisma.video.findFirst({
+      where: { OR: [{ id: idOrSlug }, { slug: idOrSlug }] },
+      include: {
+        ...VIDEO_CARD_INCLUDE,
+        adBreakpoints: { orderBy: { timestampSeconds: 'asc' } },
+        adSlots: {
+          where: { isActive: true },
+          orderBy: [{ adType: 'asc' }, { slotIndex: 'asc' }],
+        },
+      },
+    });
+    if (!video) throw new NotFoundException('Video not found');
+    return video;
+  }
+}

@@ -1,0 +1,86 @@
+{
+  "YTSave.to_YouTube_Media_hK6diRwX9-M_Parizaad-Episode-17-Eng-Subtitle-Presented-By-ITEL-Mobile-NISA-Cosmetics-Al-Jali_001_720p.mp4": {
+    "slug": "parizaad-episode-17",
+    "title": "Parizaad — Episode 17",
+    "synopsis": "Parizaad faces a turning point in Karachi as loyalty, ambition, and unspoken emotions collide.",
+    "lane": "PREMIUM_CATALOG",
+    "type": "EPISODE",
+    "releaseYear": 2021,
+    "language": "Urdu",
+    "channelSlug": "karachi-classic-originals",
+    "categorySlugs": ["contemporary-dramas"],
+    "tagSlugs": ["urdu", "social-drama", "award-winning"]
+  },
+  "YTSave.to_YouTube_Media_icZ74qTtYFs_ANKAHI-Episode-1-Urdu-Drama-PTV-Digital_001_720p.mp4": {
+    "slug": "ankahi-episode-01",
+    "title": "Ankahi — Episode 1",
+    "synopsis": "Sana Murad interviews for her first job in Karachi and sparks an unforgettable rivalry.",
+    "lane": "PREMIUM_CATALOG",
+    "type": "EPISODE",
+    "releaseYear": 1982,
+    "language": "Urdu",
+    "channelSlug": "karachi-classic-originals",
+    "categorySlugs": ["classic-pakistani-dramas"],
+    "tagSlugs": ["urdu", "karachi", "family-classic"]
+  },
+  "YTSave.to_YouTube_Media_zgujOk-FUAw_Dhoop-Kinaray-Episode-01-Urdu-Drama_001_720p.mp4": {
+    "slug": "dhoop-kinaray-episode-01",
+    "title": "Dhoop Kinaray — Episode 1",
+    "synopsis": "Dr. Zoya joins the surgical ward and immediately shakes up Dr. Ahmer's strict routine.",
+    "lane": "PREMIUM_CATALOG",
+    "type": "EPISODE",
+    "releaseYear": 1987,
+    "language": "Urdu",
+    "channelSlug": "karachi-classic-originals",
+    "categorySlugs": ["classic-pakistani-dramas"],
+    "tagSlugs": ["urdu", "romantic"]
+  },
+  "YTSave.to_YouTube_Media_Q25SZXNaptM_Aangan-Tehra-09_001_480p.mp4": {
+    "slug": "aangan-tehra-episode-09",
+    "title": "Aangan Tehra — Episode 9",
+    "synopsis": "Mehboob Ahmed and Akbar navigate everyday absurdity with razor-sharp wit in 1980s Karachi.",
+    "lane": "PREMIUM_CATALOG",
+    "type": "EPISODE",
+    "releaseYear": 1984,
+    "language": "Urdu",
+    "channelSlug": "karachi-classic-originals",
+    "categorySlugs": ["comedy-satire", "classic-pakistani-dramas"],
+    "tagSlugs": ["urdu", "karachi", "family-classic"]
+  },
+  "YTSave.to_YouTube_Media_07rPJqnp5ro_Dil-Darwaish-Episode-05-Eng-Sub-Madiha-Imam-Aagha-Ali-Rahat-Ghani-23rd-December_001_1080p.mp4": {
+    "slug": "dil-darwaish-episode-05",
+    "title": "Dil Darwaish — Episode 5",
+    "synopsis": "Family secrets surface as loyalty and heartbreak test every bond in the household.",
+    "lane": "PREMIUM_CATALOG",
+    "type": "EPISODE",
+    "releaseYear": 2025,
+    "language": "Urdu",
+    "channelSlug": "karachi-classic-originals",
+    "categorySlugs": ["contemporary-dramas"],
+    "tagSlugs": ["urdu", "social-drama"]
+  },
+  "YTSave.to_YouTube_Media_aTqLKXUJ7qo_Khafa-Episode-41-Eng-Sub-Mikaal-Zulfiqar-Hira-Mani-Saif-Ali-Khan-23rd-Dec-2026-H_001_1080p.mp4": {
+    "slug": "khafa-episode-41",
+    "title": "Khafa — Episode 41",
+    "synopsis": "A tense confrontation forces long-buried truths into the open.",
+    "lane": "PREMIUM_CATALOG",
+    "type": "EPISODE",
+    "releaseYear": 2026,
+    "language": "Urdu",
+    "channelSlug": "karachi-classic-originals",
+    "categorySlugs": ["contemporary-dramas"],
+    "tagSlugs": ["urdu", "social-drama"]
+  },
+  "pa.mp4": {
+    "slug": "indie-spotlight-pa",
+    "title": "Pa — Indie Short Film",
+    "synopsis": "An atmospheric emerging-filmmaker showcase piece.",
+    "lane": "YOUNG_TALENT",
+    "type": "SHORT_FILM",
+    "releaseYear": 2026,
+    "language": "Urdu",
+    "channelSlug": "indus-young-filmmakers",
+    "categorySlugs": ["indie-short-films"],
+    "tagSlugs": ["emerging-director"]
+  }
+}

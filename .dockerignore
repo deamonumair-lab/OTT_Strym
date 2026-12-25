@@ -1,0 +1,29 @@
+# Dependencies & caches
+node_modules/
+.pnpm-store/
+.turbo/
+
+# Build outputs
+dist/
+build/
+.next/
+out/
+
+# Local secrets & env
+.env
+.env.*
+!.env.example
+gdrive-key.json
+
+# Media & scratch
+tmp/
+Videos/
+Imp Docs/
+OTT_Strym/
+
+# Git & misc
+.git/
+.gitignore
+*.log
+.DS_Store
+Thumbs.db

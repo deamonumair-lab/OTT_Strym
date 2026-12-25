@@ -1,0 +1,615 @@
+// =============================================================================
+// Pakistani Hybrid OTT Platform — Prisma Schema (PostgreSQL 16)
+// =============================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// -----------------------------------------------------------------------------
+// Enums
+// -----------------------------------------------------------------------------
+
+enum UserRole {
+  VIEWER
+  CHANNEL_USER
+  ADVERTISER
+  ADMIN
+}
+
+enum ViewerTier {
+  FREE
+  GOLD
+  PLATINUM
+}
+
+enum ChannelRole {
+  OWNER
+  MANAGER
+  UPLOADER
+}
+
+enum ContentLane {
+  PREMIUM_CATALOG
+  YOUNG_TALENT
+}
+
+enum VideoType {
+  MOVIE
+  EPISODE
+  SHORT_FILM
+}
+
+enum VideoStatus {
+  DRAFT
+  PENDING_REVIEW
+  PUBLISHED
+  REJECTED
+  ARCHIVED
+}
+
+enum TranscodeStatus {
+  PENDING
+  PROCESSING
+  READY
+  FAILED
+}
+
+enum TalentRoleType {
+  ACTOR
+  DIRECTOR
+  WRITER
+  PRODUCER
+}
+
+enum VerificationStatus {
+  PENDING_VERIFICATION
+  VERIFIED
+  REJECTED
+}
+
+enum AdType {
+  PRE_ROLL
+  MID_ROLL
+  POST_ROLL
+  L_BAND_STATIC
+}
+
+enum BreakpointMode {
+  AUTO
+  CUSTOM
+}
+
+enum AdCreativeFormat {
+  VIDEO
+  L_BAND_BANNER
+}
+
+enum BidStatus {
+  ACTIVE
+  WON
+  OUTBID
+  CANCELLED
+  EXPIRED
+}
+
+enum WalletTransactionType {
+  DEPOSIT
+  ESCROW_HOLD
+  ESCROW_RELEASE
+  SETTLEMENT
+  REFUND
+}
+
+enum AdEventType {
+  IMPRESSION
+  COMPLETE
+  SKIP
+  CLICK
+}
+
+enum ModerationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+// -----------------------------------------------------------------------------
+// 1. Auth & Users
+// -----------------------------------------------------------------------------
+
+model User {
+  id           String     @id @default(cuid())
+  email        String     @unique
+  passwordHash String
+  fullName     String
+  avatarUrl    String?
+  role         UserRole   @default(VIEWER)
+  viewerTier   ViewerTier @default(FREE)
+  isActive     Boolean    @default(true)
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  refreshTokens      RefreshToken[]
+  channelMemberships ChannelMember[]
+  advertiserProfile  AdvertiserProfile?
+  nominatedTalents   TalentProfile[]    @relation("TalentNominator")
+  verifiedTalents    TalentProfile[]    @relation("TalentVerifier")
+  uploadedVideos     Video[]            @relation("VideoUploader")
+  adEvents           AdEvent[]
+  watchHistory       WatchHistory[]
+  moderationLogs     ModerationLog[]
+
+  @@index([role])
+  @@index([viewerTier])
+}
+
+model RefreshToken {
+  id        String    @id @default(cuid())
+  tokenHash String    @unique
+  userId    String
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+// -----------------------------------------------------------------------------
+// 2. Channels & Multi-Account RBAC
+// -----------------------------------------------------------------------------
+
+model Channel {
+  id                String   @id @default(cuid())
+  name              String
+  slug              String   @unique
+  description       String?
+  logoUrl           String?
+  bannerUrl         String?
+  isVerified        Boolean  @default(false)
+  payoutAccountIban String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  members ChannelMember[]
+  series  Series[]
+  videos  Video[]
+}
+
+model ChannelMember {
+  id        String      @id @default(cuid())
+  channelId String
+  userId    String
+  role      ChannelRole
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+
+  channel Channel @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([channelId, userId])
+  @@index([userId])
+}
+
+// -----------------------------------------------------------------------------
+// 3. Strict Curated Taxonomy (Admin-Managed, NO Free-Text Metadata)
+// -----------------------------------------------------------------------------
+
+model Category {
+  id          String       @id @default(cuid())
+  name        String       @unique
+  slug        String       @unique
+  description String?
+  lane        ContentLane?
+  sortOrder   Int          @default(0)
+  isActive    Boolean      @default(true)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  videos VideoCategory[]
+  series SeriesCategory[]
+
+  @@index([lane, sortOrder])
+}
+
+model Tag {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  slug      String   @unique
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  videos VideoTag[]
+  series SeriesTag[]
+}
+
+// -----------------------------------------------------------------------------
+// 4. Verified Talent Directory (Actors, Directors, Writers, Producers)
+// -----------------------------------------------------------------------------
+
+model TalentProfile {
+  id            String             @id @default(cuid())
+  name          String
+  slug          String             @unique
+  roleType      TalentRoleType
+  bio           String?
+  avatarUrl     String?
+  status        VerificationStatus @default(PENDING_VERIFICATION)
+  nominatedById String?
+  verifiedById  String?
+  verifiedAt    DateTime?
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+
+  nominatedBy User?         @relation("TalentNominator", fields: [nominatedById], references: [id], onDelete: SetNull)
+  verifiedBy  User?         @relation("TalentVerifier", fields: [verifiedById], references: [id], onDelete: SetNull)
+  credits     VideoTalent[]
+
+  @@index([status, roleType])
+  @@index([name])
+}
+
+model VideoTalent {
+  id            String         @id @default(cuid())
+  videoId       String
+  talentId      String
+  roleType      TalentRoleType
+  characterName String?
+  billingOrder  Int            @default(0)
+
+  video  Video         @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  talent TalentProfile @relation(fields: [talentId], references: [id], onDelete: Cascade)
+
+  @@unique([videoId, talentId, roleType])
+  @@index([talentId])
+}
+
+// -----------------------------------------------------------------------------
+// 5. Content Catalog (Hard-Partitioned: PREMIUM_CATALOG vs YOUNG_TALENT)
+// -----------------------------------------------------------------------------
+
+model Series {
+  id             String      @id @default(cuid())
+  title          String
+  slug           String      @unique
+  synopsis       String
+  posterUrl      String?
+  backdropUrl    String?
+  releaseYear    Int?
+  language       String      @default("Urdu")
+  maturityRating String      @default("PG-13")
+  lane           ContentLane @default(PREMIUM_CATALOG)
+  channelId      String
+  status         VideoStatus @default(DRAFT)
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  channel    Channel          @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  seasons    Season[]
+  categories SeriesCategory[]
+  tags       SeriesTag[]
+
+  @@index([lane, status])
+  @@index([channelId])
+}
+
+model Season {
+  id           String   @id @default(cuid())
+  seriesId     String
+  seasonNumber Int
+  title        String?
+  synopsis     String?
+  releaseYear  Int?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  series   Series  @relation(fields: [seriesId], references: [id], onDelete: Cascade)
+  episodes Video[]
+
+  @@unique([seriesId, seasonNumber])
+}
+
+model Video {
+  id              String          @id @default(cuid())
+  title           String
+  slug            String          @unique
+  synopsis        String
+  lane            ContentLane
+  type            VideoType
+  channelId       String
+  uploadedById    String?
+  seasonId        String?
+  episodeNumber   Int?
+  releaseYear     Int?
+  language        String          @default("Urdu")
+  maturityRating  String          @default("PG-13")
+  posterUrl       String?
+  thumbnailUrl    String?
+  backdropUrl     String?
+
+  // Media / S3 / FFmpeg HLS pipeline
+  sourceKey       String?
+  hlsPrefix       String?
+  hlsManifestUrl  String?
+  durationSeconds Int             @default(0)
+  transcodeStatus TranscodeStatus @default(PENDING)
+  transcodeError  String?
+
+  // Ad breakpoints configuration
+  breakpointMode  BreakpointMode  @default(AUTO)
+
+  // Publishing & Moderation
+  status          VideoStatus     @default(DRAFT)
+  rejectionReason String?
+  publishedAt     DateTime?
+  viewCount       Int             @default(0)
+
+  // Home Page Sponsorship (purchased via Strym Credits; 1 Credit = Rs 100)
+  isSponsored       Boolean   @default(false)
+  sponsoredByName   String?
+  sponsoredCredits  Int       @default(0)
+  sponsoredUntil    DateTime?
+
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  channel       Channel         @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  uploadedBy    User?           @relation("VideoUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
+  season        Season?         @relation(fields: [seasonId], references: [id], onDelete: SetNull)
+  categories    VideoCategory[]
+  tags          VideoTag[]
+  talentCredits VideoTalent[]
+  adBreakpoints AdBreakpoint[]
+  adSlots       AdSlot[]
+  adEvents      AdEvent[]
+  watchHistory  WatchHistory[]
+
+  @@index([lane, status])
+  @@index([type, status])
+  @@index([channelId])
+  @@index([seasonId, episodeNumber])
+  @@index([title])
+}
+
+model VideoCategory {
+  videoId    String
+  categoryId String
+
+  video    Video    @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  category Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@id([videoId, categoryId])
+  @@index([categoryId])
+}
+
+model VideoTag {
+  videoId String
+  tagId   String
+
+  video Video @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  tag   Tag   @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([videoId, tagId])
+  @@index([tagId])
+}
+
+model SeriesCategory {
+  seriesId   String
+  categoryId String
+
+  series   Series   @relation(fields: [seriesId], references: [id], onDelete: Cascade)
+  category Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@id([seriesId, categoryId])
+  @@index([categoryId])
+}
+
+model SeriesTag {
+  seriesId String
+  tagId    String
+
+  series Series @relation(fields: [seriesId], references: [id], onDelete: Cascade)
+  tag    Tag    @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([seriesId, tagId])
+  @@index([tagId])
+}
+
+model WatchHistory {
+  id              String   @id @default(cuid())
+  userId          String
+  videoId         String
+  progressSeconds Int      @default(0)
+  completed       Boolean  @default(false)
+  updatedAt       DateTime @updatedAt
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  video Video @relation(fields: [videoId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, videoId])
+  @@index([userId, updatedAt])
+}
+
+// -----------------------------------------------------------------------------
+// 6. Hybrid Advertising Engine (PKR Local Bidding + Fallback + Deduplicated Events)
+// -----------------------------------------------------------------------------
+
+model GlobalAdConfig {
+  id                        String   @id @default("default")
+  platinumSponsorBumperUrl  String?
+  platinumBumperEnabled     Boolean  @default(true)
+  defaultFallbackVastUrl    String
+  freeMaxMidRolls           Int      @default(5)
+  goldMaxMidRolls           Int      @default(2)
+  lBandDurationSeconds      Int      @default(12)
+  autoBreakpointIntervalSec Int      @default(480)
+  updatedAt                 DateTime @updatedAt
+}
+
+model AdBreakpoint {
+  id               String   @id @default(cuid())
+  videoId          String
+  timestampSeconds Int
+  adType           AdType   @default(MID_ROLL)
+  createdAt        DateTime @default(now())
+
+  video Video @relation(fields: [videoId], references: [id], onDelete: Cascade)
+
+  @@unique([videoId, timestampSeconds, adType])
+  @@index([videoId])
+}
+
+model AdvertiserProfile {
+  id           String   @id @default(cuid())
+  userId       String   @unique
+  companyName  String
+  ntnNumber    String?
+  contactPhone String?
+  isVerified   Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  user      User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  wallet    AdvertiserWallet?
+  creatives AdCreative[]
+  bids      AdBid[]
+}
+
+model AdvertiserWallet {
+  id           String   @id @default(cuid())
+  advertiserId String   @unique
+  balancePkr   Int      @default(0)
+  escrowedPkr  Int      @default(0)
+  updatedAt    DateTime @updatedAt
+
+  advertiser   AdvertiserProfile   @relation(fields: [advertiserId], references: [id], onDelete: Cascade)
+  transactions WalletTransaction[]
+}
+
+model WalletTransaction {
+  id               String                @id @default(cuid())
+  walletId         String
+  type             WalletTransactionType
+  amountPkr        Int
+  creditsAmount    Int                   @default(0)
+  paymentMethod    String?               // "RAAST_IBFT" | "ONLINE_CARD" | "JAZZCASH_EASYPAISA"
+  paymentReference String?
+  referenceId      String?
+  note             String?
+  createdAt        DateTime              @default(now())
+
+  wallet AdvertiserWallet @relation(fields: [walletId], references: [id], onDelete: Cascade)
+
+  @@index([walletId, createdAt])
+}
+
+model AdCreative {
+  id                String           @id @default(cuid())
+  advertiserId      String
+  title             String
+  format            AdCreativeFormat
+  mediaUrl          String
+  verticalBannerUrl String?
+  clickThroughUrl   String?
+  durationSeconds   Int
+  isApproved        Boolean          @default(true)
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  advertiser AdvertiserProfile @relation(fields: [advertiserId], references: [id], onDelete: Cascade)
+  bids       AdBid[]
+  events     AdEvent[]
+
+  @@index([advertiserId, format])
+}
+
+model AdSlot {
+  id               String   @id @default(cuid())
+  videoId          String
+  adType           AdType
+  slotIndex        Int      @default(0)
+  timestampSeconds Int?
+  baseBidPkr       Int
+  fallbackVastUrl  String?
+  isActive         Boolean  @default(true)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  video  Video     @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  bids   AdBid[]
+  events AdEvent[]
+
+  @@unique([videoId, adType, slotIndex])
+  @@index([videoId, isActive])
+}
+
+model AdBid {
+  id           String    @id @default(cuid())
+  slotId       String
+  advertiserId String
+  creativeId   String
+  bidAmountPkr Int
+  status       BidStatus @default(ACTIVE)
+  startsAt     DateTime  @default(now())
+  endsAt       DateTime
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  slot       AdSlot            @relation(fields: [slotId], references: [id], onDelete: Cascade)
+  advertiser AdvertiserProfile @relation(fields: [advertiserId], references: [id], onDelete: Cascade)
+  creative   AdCreative        @relation(fields: [creativeId], references: [id], onDelete: Cascade)
+  events     AdEvent[]
+
+  @@index([slotId, status, bidAmountPkr])
+  @@index([advertiserId, status])
+}
+
+model AdEvent {
+  id         String      @id @default(cuid())
+  videoId    String
+  slotId     String?
+  bidId      String?
+  creativeId String?
+  userId     String?
+  sessionId  String
+  eventType  AdEventType
+  viewerTier ViewerTier
+  dedupeKey  String      @unique
+  createdAt  DateTime    @default(now())
+
+  video    Video       @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  slot     AdSlot?     @relation(fields: [slotId], references: [id], onDelete: SetNull)
+  bid      AdBid?      @relation(fields: [bidId], references: [id], onDelete: SetNull)
+  creative AdCreative? @relation(fields: [creativeId], references: [id], onDelete: SetNull)
+  user     User?       @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([creativeId, eventType])
+  @@index([bidId, eventType])
+  @@index([videoId, createdAt])
+}
+
+// -----------------------------------------------------------------------------
+// 7. Admin Moderation Audit Trail
+// -----------------------------------------------------------------------------
+
+model ModerationLog {
+  id         String           @id @default(cuid())
+  adminId    String
+  targetType String // "VIDEO" | "TALENT" | "AD_CREATIVE"
+  targetId   String
+  status     ModerationStatus
+  notes      String?
+  createdAt  DateTime         @default(now())
+
+  admin User @relation(fields: [adminId], references: [id], onDelete: Cascade)
+
+  @@index([targetType, targetId])
+}
