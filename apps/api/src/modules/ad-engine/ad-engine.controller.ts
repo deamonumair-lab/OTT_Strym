@@ -10,9 +10,11 @@ import {
   Post,
   Put,
   Query,
+  Req,
   Sse,
   UseGuards,
 } from '@nestjs/common';
+import type { Request } from 'express';
 import { ApiBearerAuth, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 import {
   AdCreativeFormat,
@@ -100,6 +102,7 @@ const AdEventBodySchema = z.object({
   bidId: z.string().optional(),
   campaignId: z.string().optional(),
   creativeId: z.string().optional(),
+  impressionToken: z.string().min(10).optional(),
   sessionId: z.string().min(4).max(128),
   eventType: z.nativeEnum(AdEventType),
 });
@@ -254,13 +257,25 @@ export class AdEngineController {
   @HttpCode(HttpStatus.OK)
   @UseGuards(OptionalJwtAuthGuard)
   @ApiOperation({
-    summary: 'Log deduplicated IMPRESSION, COMPLETE, SKIP, or CLICK ad events with live CPM credit burn',
+    summary:
+      'Log anti-fraud verified IMPRESSION, COMPLETE, SKIP, or CLICK events with live CPM credit burn',
   })
   trackEvent(
     @Body(new ZodValidationPipe(AdEventBodySchema)) body: z.infer<typeof AdEventBodySchema>,
+    @Req() req: Request,
     @CurrentUser() user?: AuthUser,
   ) {
-    return this.adEngine.trackAdEvent(body, user);
+    const forwarded = req.headers['x-forwarded-for'];
+    const rawIp =
+      (Array.isArray(forwarded) ? forwarded[0] : forwarded) ||
+      req.ip ||
+      req.socket?.remoteAddress ||
+      'unknown';
+    return this.adEngine.trackAdEvent(body, user, {
+      ip: rawIp,
+      userAgent: String(req.headers['user-agent'] || ''),
+      userId: user?.id,
+    });
   }
 
   @Get('analytics')
@@ -286,6 +301,7 @@ export class PlaybackController {
   })
   getManifest(
     @Param('videoId') videoId: string,
+    @Req() req: Request,
     @CurrentUser() user?: AuthUser,
     @Query('tierOverride') tierOverride?: ViewerTier,
   ) {
@@ -293,6 +309,16 @@ export class PlaybackController {
       process.env.NODE_ENV !== 'production' && tierOverride
         ? tierOverride
         : (user?.viewerTier ?? ViewerTier.FREE);
-    return this.adEngine.generatePlaybackManifest(videoId, resolvedTier);
+    const forwarded = req.headers['x-forwarded-for'];
+    const rawIp =
+      (Array.isArray(forwarded) ? forwarded[0] : forwarded) ||
+      req.ip ||
+      req.socket?.remoteAddress ||
+      'unknown';
+    return this.adEngine.generatePlaybackManifest(videoId, resolvedTier, {
+      ip: rawIp,
+      userAgent: String(req.headers['user-agent'] || ''),
+      userId: user?.id,
+    });
   }
 }

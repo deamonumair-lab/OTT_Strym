@@ -24,6 +24,8 @@ import {
 import { interval, map, merge, Observable, Subject } from 'rxjs';
 import { PrismaService } from '../../prisma/prisma.module';
 import { RedisService } from '../../redis/redis.module';
+import { S3StorageService } from '../media/s3-storage.service';
+import { StreamClientContext, StreamSecurityService } from '../media/stream-security.service';
 
 export interface MarketUpdateEvent {
   type:
@@ -60,6 +62,7 @@ export interface ResolvedAdBreak {
   creativeId?: string;
   advertiserName?: string;
   cpmCredits?: number;
+  impressionToken?: string;
   title?: string;
   mediaUrl?: string;
   verticalBannerUrl?: string | null;
@@ -93,6 +96,8 @@ export class AdEngineService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly redis: RedisService,
+    private readonly s3: S3StorageService,
+    private readonly streamSecurity: StreamSecurityService,
   ) {}
 
   getMarketEventsStream(): Observable<MessageEvent> {
@@ -1452,7 +1457,66 @@ export class AdEngineService {
     };
   }
 
-  async generatePlaybackManifest(videoId: string, viewerTier: ViewerTier) {
+  private async signPrivateHlsUrl(
+    rawUrl: string | null | undefined,
+    videoId: string,
+    client?: StreamClientContext,
+    durationSeconds?: number,
+  ): Promise<{ signedUrl: string; sessionId: string | null }> {
+    if (!rawUrl) return { signedUrl: '', sessionId: null };
+    if (!client) return { signedUrl: rawUrl, sessionId: null };
+    const key = this.s3.extractKeyFromUrl(rawUrl);
+    if (!key || !key.startsWith('hls/') || !key.endsWith('/index.m3u8')) {
+      return { signedUrl: rawUrl, sessionId: null };
+    }
+    const hlsPrefix = key.slice(0, -'/index.m3u8'.length);
+    const { signedUrl, sessionId } = await this.streamSecurity.createSignedManifestUrl({
+      hlsPrefix,
+      videoId,
+      client,
+      durationSeconds,
+    });
+    return { signedUrl, sessionId };
+  }
+
+  private async signAdBreakIfPrivateHls(
+    adBreak: ResolvedAdBreak | null,
+    videoId: string,
+    client?: StreamClientContext,
+  ): Promise<ResolvedAdBreak | null> {
+    if (!adBreak) return null;
+
+    let mediaUrl = adBreak.mediaUrl;
+    if (mediaUrl && adBreak.adType !== AdType.L_BAND_STATIC) {
+      const { signedUrl } = await this.signPrivateHlsUrl(
+        mediaUrl,
+        `ad:${adBreak.creativeId || adBreak.campaignId || 'ad'}`,
+        client,
+        adBreak.durationSeconds ?? 60,
+      );
+      mediaUrl = signedUrl;
+    }
+
+    const impressionToken = client
+      ? await this.streamSecurity.mintAdImpressionToken({
+          videoId,
+          campaignId: adBreak.campaignId,
+          bidId: adBreak.bidId,
+          creativeId: adBreak.creativeId,
+          adType: adBreak.adType,
+          durationSeconds: adBreak.durationSeconds ?? 15,
+          client,
+        })
+      : undefined;
+
+    return { ...adBreak, mediaUrl, impressionToken };
+  }
+
+  async generatePlaybackManifest(
+    videoId: string,
+    viewerTier: ViewerTier,
+    client?: StreamClientContext,
+  ) {
     const video = await this.prisma.video.findFirst({
       where: { OR: [{ id: videoId }, { slug: videoId }] },
       include: {
@@ -1466,6 +1530,17 @@ export class AdEngineService {
     if (!video.hlsManifestUrl) {
       throw new BadRequestException('Video HLS stream is not ready yet');
     }
+
+    const { signedUrl: signedMainHlsUrl, sessionId: mainSessionId } = await this.signPrivateHlsUrl(
+      video.hlsManifestUrl,
+      video.id,
+      client,
+      video.durationSeconds,
+    );
+    const watermark = this.streamSecurity.buildForensicWatermark(
+      client?.userId,
+      mainSessionId || `wm-${Date.now().toString(36)}`,
+    );
 
     const config = await this.getOrCreateGlobalConfig();
     const videoContext = {
@@ -1541,17 +1616,23 @@ export class AdEngineService {
         ),
       ]);
 
+      const [signedPre, signedLBands] = await Promise.all([
+        this.signAdBreakIfPrivateHls(preRoll, video.id, client),
+        Promise.all(lBands.map((lb) => this.signAdBreakIfPrivateHls(lb, video.id, client))),
+      ]);
+
       return {
         videoId: video.id,
         title: video.title,
-        hlsManifestUrl: video.hlsManifestUrl,
+        hlsManifestUrl: signedMainHlsUrl,
         durationSeconds: video.durationSeconds,
         viewerTier,
         dealType: video.dealType,
+        watermark,
         ads: {
-          preRoll,
+          preRoll: signedPre,
           midRolls: [],
-          lBands,
+          lBands: signedLBands.filter((l): l is ResolvedAdBreak => l !== null),
           postRoll: null,
         },
       };
@@ -1605,18 +1686,26 @@ export class AdEngineService {
       ),
     ]);
 
+    const [signedPre, signedPost, signedMids, signedLBands] = await Promise.all([
+      this.signAdBreakIfPrivateHls(preRoll, video.id, client),
+      this.signAdBreakIfPrivateHls(postRoll, video.id, client),
+      Promise.all(midRolls.map((m) => this.signAdBreakIfPrivateHls(m, video.id, client))),
+      Promise.all(lBands.map((lb) => this.signAdBreakIfPrivateHls(lb, video.id, client))),
+    ]);
+
     return {
       videoId: video.id,
       title: video.title,
-      hlsManifestUrl: video.hlsManifestUrl,
+      hlsManifestUrl: signedMainHlsUrl,
       durationSeconds: video.durationSeconds,
       viewerTier,
       dealType: video.dealType,
+      watermark,
       ads: {
-        preRoll,
-        midRolls,
-        lBands,
-        postRoll,
+        preRoll: signedPre,
+        midRolls: signedMids.filter((m): m is ResolvedAdBreak => m !== null),
+        lBands: signedLBands.filter((l): l is ResolvedAdBreak => l !== null),
+        postRoll: signedPost,
       },
     };
   }
@@ -1632,18 +1721,56 @@ export class AdEngineService {
       bidId?: string;
       campaignId?: string;
       creativeId?: string;
+      impressionToken?: string;
       sessionId: string;
       eventType: AdEventType;
     },
     user?: { id: string; viewerTier: ViewerTier },
+    client?: StreamClientContext,
   ) {
+    // 1. Block known headless/script bot User-Agents on ad telemetry
+    if (client) {
+      this.streamSecurity.assertNotBotUserAgent(client.userAgent);
+    }
+
+    // 2. Cryptographic One-Time Impression Token Verification + Timing Enforcement
+    const tokenCheck = await this.streamSecurity.verifyAndTrackAdToken({
+      token: input.impressionToken,
+      eventType: input.eventType,
+      videoId: input.videoId,
+      campaignId: input.campaignId,
+      client: client || { ip: '127.0.0.1', userAgent: 'internal' },
+    });
+
+    if (tokenCheck.replayed) {
+      return {
+        recorded: false,
+        deduplicated: true,
+        burnedPkr: 0,
+        invalidTraffic: true,
+        ivtReason: 'TOKEN_REPLAY',
+      };
+    }
+
     const actorKey = user?.id ?? input.sessionId;
     const adUnitKey = input.campaignId ?? input.bidId ?? input.creativeId ?? input.slotId ?? 'vast-fallback';
-    const dedupeKey = `${input.eventType}:${input.videoId}:${adUnitKey}:${actorKey}`;
+    const dedupeKey = `${input.eventType}:${input.videoId}:${adUnitKey}:${actorKey}:${tokenCheck.payload.jti}`;
 
     const isFreshInRedis = await this.redis.markDedupe(`ad:dedupe:${dedupeKey}`, 86400);
     if (!isFreshInRedis) {
-      return { recorded: false, deduplicated: true, dedupeKey };
+      return { recorded: false, deduplicated: true, dedupeKey, burnedPkr: 0, invalidTraffic: false };
+    }
+
+    // 3. IP Velocity / View-Farm Ceiling Check (billable impressions only)
+    let invalidTraffic = false;
+    let ivtReason: string | null = null;
+
+    if (input.eventType === AdEventType.IMPRESSION && client) {
+      const vel = await this.streamSecurity.isIpVelocityExceeded(client.ip);
+      if (vel.exceeded) {
+        invalidTraffic = true;
+        ivtReason = `IP_VELOCITY_EXCEEDED (${vel.hourlyCount}/hr)`;
+      }
     }
 
     try {
@@ -1655,16 +1782,34 @@ export class AdEngineService {
         let channelSharePkr = 0;
         let platformSharePkr = 0;
 
-        if (input.eventType === AdEventType.IMPRESSION && input.campaignId) {
+        if (input.eventType === AdEventType.IMPRESSION && input.campaignId && !invalidTraffic) {
           const [campaign, video] = await Promise.all([
-            tx.adCampaign.findUnique({ where: { id: input.campaignId } }),
+            tx.adCampaign.findUnique({
+              where: { id: input.campaignId },
+              include: { advertiser: { select: { userId: true } } },
+            }),
             tx.video.findUnique({
               where: { id: input.videoId },
-              select: { dealType: true, revenueSharePercent: true },
+              select: { channelId: true, dealType: true, revenueSharePercent: true },
             }),
           ]);
 
-          if (campaign && campaign.status === CampaignStatus.ACTIVE) {
+          // 4. Self-View & Self-Draining Protection (Channel members & Advertiser cannot generate billable revenue)
+          if (user?.id && video) {
+            const isChannelSelfView = await tx.channelMember.findUnique({
+              where: { channelId_userId: { channelId: video.channelId, userId: user.id } },
+              select: { id: true },
+            });
+            if (isChannelSelfView) {
+              invalidTraffic = true;
+              ivtReason = 'CHANNEL_SELF_VIEW';
+            } else if (campaign?.advertiser?.userId === user.id) {
+              invalidTraffic = true;
+              ivtReason = 'ADVERTISER_SELF_VIEW';
+            }
+          }
+
+          if (!invalidTraffic && campaign && campaign.status === CampaignStatus.ACTIVE) {
             const rawCost = Number(((campaign.cpmCredits * PKR_PER_CREDIT) / 1000).toFixed(2));
             const remainingBudget = Math.max(0, Number((campaign.budgetPkr - campaign.spentPkr).toFixed(2)));
             revenuePkr = Math.min(rawCost, remainingBudget);
@@ -1740,7 +1885,7 @@ export class AdEngineService {
         });
       });
 
-      if (input.eventType === AdEventType.IMPRESSION && input.campaignId) {
+      if (input.eventType === AdEventType.IMPRESSION && input.campaignId && !invalidTraffic) {
         this.emitMarketUpdate({
           type: 'CAMPAIGN_UPDATED',
           campaignId: input.campaignId,
@@ -1753,10 +1898,12 @@ export class AdEngineService {
         deduplicated: false,
         dedupeKey,
         burnedPkr,
+        invalidTraffic,
+        ivtReason,
         campaignExhausted,
       };
     } catch {
-      return { recorded: false, deduplicated: true, dedupeKey };
+      return { recorded: false, deduplicated: true, dedupeKey, burnedPkr: 0, invalidTraffic };
     }
   }
 

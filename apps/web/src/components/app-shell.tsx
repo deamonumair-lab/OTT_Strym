@@ -28,9 +28,10 @@ const TIER_SWITCH_PRESETS = [
 ] as const;
 
 const ROLE_SWITCH_PRESETS = [
-  { label: 'Owner', email: 'owner@humclassic.pk' },
-  { label: 'Manager', email: 'manager@humclassic.pk' },
-  { label: 'Uploader', email: 'uploader@humclassic.pk' },
+  { label: 'ARY', email: 'owner@arydigital.pk' },
+  { label: 'Hum TV', email: 'owner@humtv.pk' },
+  { label: 'GEO', email: 'owner@geo.pk' },
+  { label: 'Indie', email: 'owner@indusindie.pk' },
   { label: 'Adv: Jazz', email: 'ads@jazz.pk' },
   { label: 'Adv: Tapal', email: 'ads@tapal.pk' },
   { label: 'Adv: Shan', email: 'ads@shanfoods.pk' },
@@ -47,7 +48,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [searchPreview, setSearchPreview] = useState<VideoCardData[]>([]);
   const [searchFocused, setSearchFocused] = useState(false);
   const [switching, setSwitching] = useState<string | null>(null);
+  const [browseTypeParam, setBrowseTypeParam] = useState<string | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const sp = new URLSearchParams(window.location.search);
+      setBrowseTypeParam(sp.get('type'));
+    }
+  }, [pathname]);
 
   // Live debounced Search Preview popover (Figma 2:131)
   useEffect(() => {
@@ -283,14 +292,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   </Link>
                   <Link
                     href="/browse?type=EPISODE"
-                    className={navItemClass(false)}
+                    onClick={() => setBrowseTypeParam('EPISODE')}
+                    className={navItemClass(pathname === '/browse' && browseTypeParam === 'EPISODE')}
                   >
                     <Tv className="h-4 w-4" />
                     Dramas
                   </Link>
                   <Link
                     href="/browse?type=MOVIE"
-                    className={navItemClass(false)}
+                    onClick={() => setBrowseTypeParam('MOVIE')}
+                    className={navItemClass(pathname === '/browse' && browseTypeParam === 'MOVIE')}
                   >
                     <Film className="h-4 w-4" />
                     Movies
@@ -306,7 +317,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   </Link>
                   <Link
                     href="/browse"
-                    className={navItemClass(pathname === '/browse')}
+                    onClick={() => setBrowseTypeParam(null)}
+                    className={navItemClass(pathname === '/browse' && !browseTypeParam)}
                   >
                     <LayoutGrid className="h-4 w-4" />
                     Categories

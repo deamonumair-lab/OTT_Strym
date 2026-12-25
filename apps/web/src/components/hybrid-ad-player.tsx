@@ -26,6 +26,7 @@ interface EventLogEntry {
   source: string;
   deduplicated: boolean;
   burnedPkr?: number;
+  ivtReason?: string | null;
 }
 
 function getSourceMimeType(url: string): string {
@@ -69,11 +70,21 @@ export function HybridAdPlayer({
   const [eventLogs, setEventLogs] = useState<EventLogEntry[]>([]);
   const [currentTime, setCurrentTime] = useState(0);
   const [autoplayMuted, setAutoplayMuted] = useState(false);
+  const [watermarkPosIdx, setWatermarkPosIdx] = useState(0);
+
+  // Periodically shift forensic session watermark across safe zones every 25s (anti-screen-record leak tracing)
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setWatermarkPosIdx((i) => (i + 1) % 4);
+    }, 25000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const phaseRef = useRef<PlayerPhase>(phase);
   const resumeTimeRef = useRef<number>(0);
   const playedMidRollsRef = useRef<Set<number>>(new Set());
   const playedLBandsRef = useRef<Set<number>>(new Set());
+  const impressionFiredTokensRef = useRef<Set<string>>(new Set());
   const sessionIdRef = useRef<string>(`sess_${Math.random().toString(36).slice(2, 12)}`);
 
   useEffect(() => {
@@ -96,11 +107,19 @@ export function HybridAdPlayer({
       adBreak: ResolvedAdBreak,
       eventType: 'IMPRESSION' | 'COMPLETE' | 'SKIP' | 'CLICK',
     ) => {
+      // Anti-View-Farm client gate: skip automated headless browsers (webdriver) and background tabs
+      if (typeof window !== 'undefined') {
+        if ((navigator as Navigator & { webdriver?: boolean }).webdriver) return;
+        if (eventType === 'IMPRESSION' && document.visibilityState !== 'visible') return;
+      }
+      if (!adBreak.impressionToken) return;
+
       try {
         const res = await apiFetch<{
           recorded: boolean;
           deduplicated: boolean;
           burnedPkr?: number;
+          ivtReason?: string | null;
         }>('/ads/events', {
           method: 'POST',
           body: JSON.stringify({
@@ -109,6 +128,7 @@ export function HybridAdPlayer({
             bidId: adBreak.bidId,
             campaignId: adBreak.campaignId,
             creativeId: adBreak.creativeId,
+            impressionToken: adBreak.impressionToken,
             sessionId: sessionIdRef.current,
             eventType,
           }),
@@ -122,6 +142,7 @@ export function HybridAdPlayer({
             source: adBreak.source,
             deduplicated: res.deduplicated,
             burnedPkr: res.burnedPkr,
+            ivtReason: res.ivtReason,
           },
           ...prev.slice(0, 29),
         ]);
@@ -166,7 +187,7 @@ export function HybridAdPlayer({
       setActiveLBand(null);
       setAdTotalSec(dur);
       setAdRemainingSec(dur);
-      void reportAdEvent(adBreak, 'IMPRESSION');
+      // MRC Viewability: IMPRESSION fires after >= 2s of visible playback (handled in effect below)
 
       if (!player) return;
 
@@ -208,15 +229,25 @@ export function HybridAdPlayer({
     [activeLinearAd, loadMainContent, reportAdEvent],
   );
 
-  const triggerLBand = useCallback(
-    (lBand: ResolvedAdBreak) => {
-      const duration = Math.min(15, Math.max(10, lBand.durationSeconds ?? 12));
-      setActiveLBand(lBand);
-      setLBandRemainingSec(duration);
-      void reportAdEvent(lBand, 'IMPRESSION');
-    },
-    [reportAdEvent],
-  );
+  const triggerLBand = useCallback((lBand: ResolvedAdBreak) => {
+    const duration = Math.min(15, Math.max(10, lBand.durationSeconds ?? 12));
+    setActiveLBand(lBand);
+    setLBandRemainingSec(duration);
+  }, []);
+
+  // MRC Viewability for L-Band: fire IMPRESSION only after 2s visible on screen
+  useEffect(() => {
+    if (!activeLBand || !activeLBand.impressionToken) return;
+    const tok = activeLBand.impressionToken;
+    if (impressionFiredTokensRef.current.has(tok)) return;
+    const timer = window.setTimeout(() => {
+      if (document.visibilityState === 'visible' && !impressionFiredTokensRef.current.has(tok)) {
+        impressionFiredTokensRef.current.add(tok);
+        void reportAdEvent(activeLBand, 'IMPRESSION');
+      }
+    }, 2200);
+    return () => window.clearTimeout(timer);
+  }, [activeLBand, reportAdEvent]);
 
   useEffect(() => {
     const container = videoContainerRef.current;
@@ -263,7 +294,27 @@ export function HybridAdPlayer({
     if (!player) return;
 
     const onTimeUpdate = () => {
-      if (phaseRef.current !== 'MAIN') return;
+      if (phaseRef.current !== 'MAIN') {
+        if (
+          phaseRef.current === 'PRE_ROLL' ||
+          phaseRef.current === 'MID_ROLL' ||
+          phaseRef.current === 'POST_ROLL'
+        ) {
+          const cur = Math.floor(player.currentTime() || 0);
+          const rawDur = player.duration();
+          const realDur =
+            typeof rawDur === 'number' && Number.isFinite(rawDur) && rawDur > 1
+              ? Math.round(rawDur)
+              : null;
+          if (realDur) {
+            setAdTotalSec(realDur);
+            setAdRemainingSec(Math.max(0, realDur - cur));
+          } else {
+            setAdRemainingSec((prev) => Math.max(0, prev));
+          }
+        }
+        return;
+      }
       const t = Math.floor(player.currentTime() || 0);
       setCurrentTime(t);
 
@@ -312,40 +363,55 @@ export function HybridAdPlayer({
     };
   }, [manifest, finishLinearAd, startLinearAd, triggerLBand]);
 
+  // Wall-clock countdown ONLY for VAST_FALLBACK (real HLS ads sync directly from Video.js timeupdate & ended)
   useEffect(() => {
     if (!activeLinearAd) return;
+    if (activeLinearAd.source !== 'VAST_FALLBACK' && activeLinearAd.mediaUrl) return;
+
     const timer = window.setInterval(() => {
-      setAdRemainingSec((rem) => {
-        if (rem <= 1) {
-          window.clearInterval(timer);
-          finishLinearAd('COMPLETE');
-          return 0;
-        }
-        return rem - 1;
-      });
+      setAdRemainingSec((rem) => Math.max(0, rem - 1));
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [activeLinearAd, finishLinearAd]);
+  }, [activeLinearAd]);
+
+  useEffect(() => {
+    if (!activeLinearAd) return;
+    if (activeLinearAd.source !== 'VAST_FALLBACK' && activeLinearAd.mediaUrl) return;
+    if (adRemainingSec === 0) {
+      finishLinearAd('COMPLETE');
+    }
+  }, [activeLinearAd, adRemainingSec, finishLinearAd]);
 
   useEffect(() => {
     if (!activeLBand) return;
     const timer = window.setInterval(() => {
-      setLBandRemainingSec((rem) => {
-        if (rem <= 1) {
-          window.clearInterval(timer);
-          void reportAdEvent(activeLBand, 'COMPLETE');
-          setActiveLBand(null);
-          return 0;
-        }
-        return rem - 1;
-      });
+      setLBandRemainingSec((rem) => Math.max(0, rem - 1));
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [activeLBand, reportAdEvent]);
+  }, [activeLBand]);
+
+  useEffect(() => {
+    if (!activeLBand) return;
+    if (lBandRemainingSec === 0) {
+      void reportAdEvent(activeLBand, 'COMPLETE');
+      setActiveLBand(null);
+    }
+  }, [activeLBand, lBandRemainingSec, reportAdEvent]);
 
   const isSqueezed = activeLBand !== null && phase === 'MAIN';
   const adElapsed = Math.max(0, adTotalSec - adRemainingSec);
   const adProgressPct = adTotalSec > 0 ? Math.min(100, (adElapsed / adTotalSec) * 100) : 0;
+
+  // MRC Viewability for Linear Video Ads: fire IMPRESSION only once adElapsed >= 2s in a visible tab
+  useEffect(() => {
+    if (!activeLinearAd || !activeLinearAd.impressionToken) return;
+    if (adElapsed < 2) return;
+    const tok = activeLinearAd.impressionToken;
+    if (impressionFiredTokensRef.current.has(tok)) return;
+    if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+    impressionFiredTokensRef.current.add(tok);
+    void reportAdEvent(activeLinearAd, 'IMPRESSION');
+  }, [activeLinearAd, adElapsed, reportAdEvent]);
 
   // Finalized Skip Matrix: skip button ONLY appears if skipAfterSeconds is set (e.g. 30s on GOLD Mid-Roll >30s, 30s on PLATINUM Pre-Roll >30s, 15s on Post-Roll >15s)
   const skipAfterSeconds = activeLinearAd?.skipAfterSeconds ?? null;
@@ -448,6 +514,24 @@ export function HybridAdPlayer({
           }`}
         >
           <div ref={videoContainerRef} className="h-full w-full" />
+
+          {/* Subtle Periodically Shifting Forensic Session Watermark (Anti-Leak Traceability) */}
+          {phase === 'MAIN' && manifest.watermark && (
+            <div
+              aria-hidden="true"
+              className={`pointer-events-none absolute z-30 select-none font-mono text-[10px] font-semibold tracking-widest text-white/25 drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)] transition-all duration-1000 ${
+                watermarkPosIdx === 0
+                  ? 'right-4 top-12'
+                  : watermarkPosIdx === 1
+                    ? 'bottom-16 left-5'
+                    : watermarkPosIdx === 2
+                      ? 'left-5 top-12'
+                      : 'bottom-16 right-4'
+              }`}
+            >
+              {manifest.watermark.code}
+            </div>
+          )}
 
           {autoplayMuted && (
             <button
@@ -769,7 +853,11 @@ export function HybridAdPlayer({
                       <span>
                         [{ev.time}] <strong className="text-[#f59e0b]">{ev.eventType}</strong>{' '}
                         {ev.adType} ({ev.source})
-                        {ev.burnedPkr ? ` • burned Rs ${ev.burnedPkr}` : ''}
+                        {ev.ivtReason
+                          ? ` • IVT (${ev.ivtReason}) Rs 0`
+                          : ev.burnedPkr
+                            ? ` • burned Rs ${ev.burnedPkr}`
+                            : ''}
                       </span>
                       <span className={ev.deduplicated ? 'text-[#a1a1aa]' : 'text-[#22c55e]'}>
                         {ev.deduplicated ? 'DEDUPED' : '200 OK'}

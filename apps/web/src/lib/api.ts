@@ -110,6 +110,7 @@ export interface ResolvedAdBreak {
   creativeId?: string;
   advertiserName?: string;
   cpmCredits?: number;
+  impressionToken?: string;
   title?: string;
   mediaUrl?: string;
   verticalBannerUrl?: string | null;
@@ -125,6 +126,10 @@ export interface PlaybackManifestResponse {
   durationSeconds: number;
   viewerTier: 'FREE' | 'GOLD' | 'PLATINUM';
   dealType?: 'LICENSED' | 'REV_SHARE';
+  watermark?: {
+    code: string;
+    sessionId: string;
+  };
   ads: {
     preRoll: ResolvedAdBreak | null;
     midRolls: ResolvedAdBreak[];

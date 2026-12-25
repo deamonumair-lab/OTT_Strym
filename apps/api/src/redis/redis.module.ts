@@ -57,6 +57,50 @@ export class RedisService implements OnModuleDestroy {
     }
   }
 
+  /**
+   * Fixed-window atomic counter for rate limiting / pacing / velocity checks.
+   */
+  async incrementWindow(key: string, windowSeconds: number): Promise<number> {
+    try {
+      const count = await this.client.incr(key);
+      if (count === 1) {
+        await this.client.expire(key, windowSeconds);
+      }
+      return count;
+    } catch {
+      return 1;
+    }
+  }
+
+  /**
+   * Tracks active session IDs in a Redis sorted set and returns any oldest IDs
+   * that exceeded maxConcurrent so callers can immediately revoke them.
+   */
+  async trackConcurrentSessions(
+    key: string,
+    sessionId: string,
+    activeWindowSeconds: number,
+    maxConcurrent: number,
+  ): Promise<string[]> {
+    try {
+      const nowSec = Math.floor(Date.now() / 1000);
+      await this.client.zremrangebyscore(key, '-inf', nowSec - activeWindowSeconds);
+      await this.client.zadd(key, nowSec, sessionId);
+      await this.client.expire(key, activeWindowSeconds + 60);
+
+      const all = await this.client.zrange(key, 0, -1);
+      if (all.length <= maxConcurrent) return [];
+
+      const evicted = all.slice(0, all.length - maxConcurrent);
+      if (evicted.length > 0) {
+        await this.client.zrem(key, ...evicted);
+      }
+      return evicted;
+    } catch {
+      return [];
+    }
+  }
+
   async onModuleDestroy(): Promise<void> {
     try {
       await this.client.quit();

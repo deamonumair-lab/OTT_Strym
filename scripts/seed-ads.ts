@@ -82,7 +82,10 @@ async function ensureBucket(): Promise<void> {
         Effect: 'Allow',
         Principal: { AWS: ['*'] },
         Action: ['s3:GetObject'],
-        Resource: [`arn:aws:s3:::${S3_BUCKET}/*`],
+        Resource: [
+          `arn:aws:s3:::${S3_BUCKET}/posters/*`,
+          `arn:aws:s3:::${S3_BUCKET}/ads/lbands/*`,
+        ],
       },
     ],
   });

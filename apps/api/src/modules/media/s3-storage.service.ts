@@ -58,19 +58,25 @@ export class S3StorageService implements OnModuleInit {
       this.logger.log(`Created S3 bucket ${this.bucket}`);
     }
     try {
-      const publicReadPolicy = JSON.stringify({
+      // Security: ONLY posters & static L-Band images are public-read.
+      // All HLS manifests & .ts video segments (hls/*) and raw uploads (raw/*) remain PRIVATE
+      // and are served exclusively via HMAC-signed streaming proxy URLs.
+      const restrictedPublicPolicy = JSON.stringify({
         Version: '2012-10-17',
         Statement: [
           {
             Effect: 'Allow',
             Principal: { AWS: ['*'] },
             Action: ['s3:GetObject'],
-            Resource: [`arn:aws:s3:::${this.bucket}/*`],
+            Resource: [
+              `arn:aws:s3:::${this.bucket}/posters/*`,
+              `arn:aws:s3:::${this.bucket}/ads/lbands/*`,
+            ],
           },
         ],
       });
       await this.client.send(
-        new PutBucketPolicyCommand({ Bucket: this.bucket, Policy: publicReadPolicy }),
+        new PutBucketPolicyCommand({ Bucket: this.bucket, Policy: restrictedPublicPolicy }),
       );
     } catch {
       // Ignore if bucket policy is managed externally (e.g. R2 custom domain)
@@ -113,5 +119,44 @@ export class S3StorageService implements OnModuleInit {
       throw new Error(`Empty S3 object body for key ${key}`);
     }
     await pipeline(res.Body as Readable, createWriteStream(destinationPath));
+  }
+
+  /**
+   * Maps a stored MinIO/S3 URL (e.g. http://localhost:9000/ott-media/hls/foo/index.m3u8)
+   * back to its internal S3 object key ("hls/foo/index.m3u8"). Returns null for external URLs.
+   */
+  extractKeyFromUrl(url?: string | null): string | null {
+    if (!url) return null;
+    const prefix = `${this.publicBaseUrl}/`;
+    if (url.startsWith(prefix)) {
+      return url.slice(prefix.length).replace(/^\/+/, '');
+    }
+    return null;
+  }
+
+  async getObjectText(key: string): Promise<string> {
+    const res = await this.client.send(
+      new GetObjectCommand({ Bucket: this.bucket, Key: key }),
+    );
+    if (!res.Body) {
+      throw new Error(`Empty S3 object body for key ${key}`);
+    }
+    return res.Body.transformToString('utf-8');
+  }
+
+  async getObjectStream(
+    key: string,
+  ): Promise<{ stream: Readable; contentType?: string; contentLength?: number }> {
+    const res = await this.client.send(
+      new GetObjectCommand({ Bucket: this.bucket, Key: key }),
+    );
+    if (!res.Body) {
+      throw new Error(`Empty S3 object body for key ${key}`);
+    }
+    return {
+      stream: res.Body as Readable,
+      contentType: res.ContentType,
+      contentLength: res.ContentLength,
+    };
   }
 }

@@ -25,6 +25,25 @@ const VIDEO_CARD_INCLUDE = {
 export class CatalogService {
   constructor(private readonly prisma: PrismaService) {}
 
+  /**
+   * Security: NEVER leak raw S3/MinIO hlsManifestUrl, hlsPrefix, or sourceKey in public catalog APIs.
+   * Playable streams are issued exclusively via short-lived HMAC-signed URLs from /api/playback/:id/manifest.
+   */
+  private sanitizeVideo<
+    T extends {
+      hlsManifestUrl?: string | null;
+      hlsPrefix?: string | null;
+      sourceKey?: string | null;
+    },
+  >(video: T) {
+    const { hlsManifestUrl, hlsPrefix: _hlsPrefix, sourceKey: _sourceKey, ...safe } = video;
+    return {
+      ...safe,
+      hlsManifestUrl: null,
+      hasPlayableStream: Boolean(hlsManifestUrl),
+    };
+  }
+
   async getCuratedTaxonomy() {
     const [categories, tags] = await Promise.all([
       this.prisma.category.findMany({
@@ -86,9 +105,15 @@ export class CatalogService {
 
     return {
       lane: ContentLane.PREMIUM_CATALOG,
-      movies,
-      series,
-      featuredEpisodes,
+      movies: movies.map((m) => this.sanitizeVideo(m)),
+      series: series.map((s) => ({
+        ...s,
+        seasons: s.seasons.map((sn) => ({
+          ...sn,
+          episodes: sn.episodes.map((ep) => this.sanitizeVideo(ep)),
+        })),
+      })),
+      featuredEpisodes: featuredEpisodes.map((ep) => this.sanitizeVideo(ep)),
     };
   }
 
@@ -105,7 +130,7 @@ export class CatalogService {
 
     return {
       lane: ContentLane.YOUNG_TALENT,
-      shortFilms,
+      shortFilms: shortFilms.map((sf) => this.sanitizeVideo(sf)),
     };
   }
 
@@ -145,7 +170,7 @@ export class CatalogService {
       take: 40,
     });
 
-    return { total: items.length, items };
+    return { total: items.length, items: items.map((v) => this.sanitizeVideo(v)) };
   }
 
   async getSeriesBySlug(slug: string) {
@@ -168,7 +193,13 @@ export class CatalogService {
       },
     });
     if (!series) throw new NotFoundException('Series not found');
-    return series;
+    return {
+      ...series,
+      seasons: series.seasons.map((sn) => ({
+        ...sn,
+        episodes: sn.episodes.map((ep) => this.sanitizeVideo(ep)),
+      })),
+    };
   }
 
   async getVideoDetail(idOrSlug: string) {
@@ -184,7 +215,7 @@ export class CatalogService {
       },
     });
     if (!video) throw new NotFoundException('Video not found');
-    return video;
+    return this.sanitizeVideo(video);
   }
 
   async getVideoRatings(idOrSlug: string, userId?: string) {
