@@ -9,7 +9,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { ChannelRole, ContentLane, TalentRoleType, VideoType } from '@prisma/client';
+import { ChannelRole, ContentLane, TalentRoleType, VideoStatus, VideoType } from '@prisma/client';
 import { z } from 'zod';
 import { AuthUser, ChannelRoles, CurrentUser } from '../../common/decorators/auth.decorators';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
@@ -28,6 +28,39 @@ const UpsertMemberSchema = z.object({
   role: z.nativeEnum(ChannelRole),
 });
 
+const CreateSeriesSchema = z.object({
+  title: z.string().min(2).max(200),
+  synopsis: z.string().min(10).max(4000),
+  posterUrl: z.string().url().optional().or(z.literal('')),
+  backdropUrl: z.string().url().optional().or(z.literal('')),
+  releaseYear: z.number().int().min(1950).max(2100).optional(),
+  language: z.string().min(2).max(50).default('Urdu'),
+  maturityRating: z.enum(['Family', 'PG-13', '16+', '18+']).default('PG-13'),
+  lane: z.nativeEnum(ContentLane).default(ContentLane.PREMIUM_CATALOG),
+  categoryIds: z.array(z.string()).min(1),
+  tagIds: z.array(z.string()).default([]),
+});
+
+const UpdateSeriesSchema = z.object({
+  title: z.string().min(2).max(200).optional(),
+  synopsis: z.string().min(10).max(4000).optional(),
+  posterUrl: z.string().url().nullable().optional().or(z.literal('')),
+  backdropUrl: z.string().url().nullable().optional().or(z.literal('')),
+  releaseYear: z.number().int().min(1950).max(2100).optional(),
+  language: z.string().min(2).max(50).optional(),
+  maturityRating: z.enum(['Family', 'PG-13', '16+', '18+']).optional(),
+  status: z.nativeEnum(VideoStatus).optional(),
+  categoryIds: z.array(z.string()).min(1).optional(),
+  tagIds: z.array(z.string()).optional(),
+});
+
+const CreateSeasonSchema = z.object({
+  seasonNumber: z.number().int().positive(),
+  title: z.string().max(160).optional(),
+  synopsis: z.string().max(2000).optional(),
+  releaseYear: z.number().int().min(1950).max(2100).optional(),
+});
+
 const CreateDraftSchema = z.object({
   title: z.string().min(2).max(200),
   synopsis: z.string().min(10).max(4000),
@@ -38,6 +71,8 @@ const CreateDraftSchema = z.object({
   releaseYear: z.number().int().min(1950).max(2100).optional(),
   language: z.string().min(2).max(50).default('Urdu'),
   maturityRating: z.string().min(1).max(20).default('PG-13'),
+  posterUrl: z.string().url().optional().or(z.literal('')),
+  thumbnailUrl: z.string().url().optional().or(z.literal('')),
   categoryIds: z.array(z.string()).min(1),
   tagIds: z.array(z.string()).default([]),
   talentCredits: z
@@ -71,9 +106,9 @@ export class ChannelsController {
   constructor(private readonly channelsService: ChannelsService) {}
 
   @Get('my')
-  @ApiOperation({ summary: 'List channels the authenticated user belongs to' })
+  @ApiOperation({ summary: 'List channels the authenticated user belongs to (or all channels for ADMIN)' })
   listMyChannels(@CurrentUser() user: AuthUser) {
-    return this.channelsService.listUserChannels(user.id);
+    return this.channelsService.listUserChannels(user.id, user.role);
   }
 
   @Post()
@@ -121,6 +156,40 @@ export class ChannelsController {
   @ApiOperation({ summary: 'View PKR ad revenue & payout summary (OWNER only)' })
   getPayouts(@Param('channelId') channelId: string) {
     return this.channelsService.getPayoutSummary(channelId);
+  }
+
+  // --- Dramas / Series & Seasons Management ---
+
+  @Post(':channelId/series')
+  @ChannelRoles(ChannelRole.OWNER, ChannelRole.MANAGER)
+  @ApiOperation({ summary: 'Create a Drama / Series with poster, curated category, maturity rating & Season 1' })
+  createSeries(
+    @Param('channelId') channelId: string,
+    @Body(new ZodValidationPipe(CreateSeriesSchema)) body: z.infer<typeof CreateSeriesSchema>,
+  ) {
+    return this.channelsService.createSeries(channelId, body);
+  }
+
+  @Patch(':channelId/series/:seriesId')
+  @ChannelRoles(ChannelRole.OWNER, ChannelRole.MANAGER)
+  @ApiOperation({ summary: 'Update Drama / Series poster, category, rating, tags, or publish status' })
+  updateSeries(
+    @Param('channelId') channelId: string,
+    @Param('seriesId') seriesId: string,
+    @Body(new ZodValidationPipe(UpdateSeriesSchema)) body: z.infer<typeof UpdateSeriesSchema>,
+  ) {
+    return this.channelsService.updateSeries(channelId, seriesId, body);
+  }
+
+  @Post(':channelId/series/:seriesId/seasons')
+  @ChannelRoles(ChannelRole.OWNER, ChannelRole.MANAGER)
+  @ApiOperation({ summary: 'Add a new Season to a Drama / Series' })
+  createSeason(
+    @Param('channelId') channelId: string,
+    @Param('seriesId') seriesId: string,
+    @Body(new ZodValidationPipe(CreateSeasonSchema)) body: z.infer<typeof CreateSeasonSchema>,
+  ) {
+    return this.channelsService.createSeason(channelId, seriesId, body);
   }
 
   @Post(':channelId/videos')

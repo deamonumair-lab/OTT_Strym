@@ -9,6 +9,7 @@ import {
   ChannelRole,
   ContentLane,
   TalentRoleType,
+  UserRole,
   VideoStatus,
   VideoType,
 } from '@prisma/client';
@@ -19,13 +20,26 @@ import { PrismaService } from '../../prisma/prisma.module';
 export class ChannelsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async listUserChannels(userId: string) {
+  async listUserChannels(userId: string, userRole?: UserRole) {
+    if (userRole === UserRole.ADMIN) {
+      const all = await this.prisma.channel.findMany({
+        include: {
+          _count: { select: { videos: true, series: true, members: true } },
+        },
+        orderBy: { name: 'asc' },
+      });
+      return all.map((c) => ({
+        role: ChannelRole.OWNER,
+        ...c,
+      }));
+    }
+
     const memberships = await this.prisma.channelMember.findMany({
       where: { userId },
       include: {
         channel: {
           include: {
-            _count: { select: { videos: true, members: true } },
+            _count: { select: { videos: true, series: true, members: true } },
           },
         },
       },
@@ -64,10 +78,39 @@ export class ChannelsService {
           include: {
             user: { select: { id: true, email: true, fullName: true, role: true } },
           },
+          orderBy: { role: 'asc' },
+        },
+        series: {
+          orderBy: { createdAt: 'desc' },
+          include: {
+            categories: { include: { category: true } },
+            tags: { include: { tag: true } },
+            seasons: {
+              orderBy: { seasonNumber: 'asc' },
+              include: {
+                episodes: {
+                  orderBy: [{ episodeNumber: 'asc' }, { createdAt: 'asc' }],
+                  include: {
+                    categories: { include: { category: true } },
+                    tags: { include: { tag: true } },
+                    talentCredits: { include: { talent: true } },
+                    adBreakpoints: { orderBy: { timestampSeconds: 'asc' } },
+                  },
+                },
+              },
+            },
+          },
         },
         videos: {
           orderBy: { createdAt: 'desc' },
           include: {
+            season: {
+              select: {
+                id: true,
+                seasonNumber: true,
+                series: { select: { id: true, title: true, slug: true } },
+              },
+            },
             categories: { include: { category: true } },
             tags: { include: { tag: true } },
             talentCredits: { include: { talent: true } },
@@ -188,6 +231,144 @@ export class ChannelsService {
     }
   }
 
+  async createSeries(
+    channelId: string,
+    input: {
+      title: string;
+      synopsis: string;
+      posterUrl?: string;
+      backdropUrl?: string;
+      releaseYear?: number;
+      language: string;
+      maturityRating: string;
+      lane: ContentLane;
+      categoryIds: string[];
+      tagIds: string[];
+    },
+  ) {
+    await this.assertCuratedTaxonomy(input.categoryIds, input.tagIds);
+
+    const baseSlug = slugify(input.title);
+    const exists = await this.prisma.series.findUnique({ where: { slug: baseSlug } });
+    const slug = exists ? `${baseSlug}-${Date.now().toString(36)}` : baseSlug;
+
+    return this.prisma.series.create({
+      data: {
+        title: input.title,
+        slug,
+        synopsis: input.synopsis,
+        posterUrl: input.posterUrl || null,
+        backdropUrl: input.backdropUrl || null,
+        releaseYear: input.releaseYear ?? new Date().getFullYear(),
+        language: input.language,
+        maturityRating: input.maturityRating,
+        lane: input.lane,
+        channelId,
+        status: VideoStatus.PUBLISHED,
+        categories: {
+          create: Array.from(new Set(input.categoryIds)).map((categoryId) => ({ categoryId })),
+        },
+        tags: {
+          create: Array.from(new Set(input.tagIds)).map((tagId) => ({ tagId })),
+        },
+        seasons: {
+          create: {
+            seasonNumber: 1,
+            title: 'Season 1',
+            releaseYear: input.releaseYear ?? new Date().getFullYear(),
+          },
+        },
+      },
+      include: {
+        categories: { include: { category: true } },
+        tags: { include: { tag: true } },
+        seasons: true,
+      },
+    });
+  }
+
+  async updateSeries(
+    channelId: string,
+    seriesId: string,
+    input: {
+      title?: string;
+      synopsis?: string;
+      posterUrl?: string | null;
+      backdropUrl?: string | null;
+      releaseYear?: number;
+      language?: string;
+      maturityRating?: string;
+      status?: VideoStatus;
+      categoryIds?: string[];
+      tagIds?: string[];
+    },
+  ) {
+    const series = await this.prisma.series.findFirst({ where: { id: seriesId, channelId } });
+    if (!series) throw new NotFoundException('Drama / Series not found in this channel');
+
+    await this.assertCuratedTaxonomy(input.categoryIds ?? [], input.tagIds ?? []);
+
+    return this.prisma.$transaction(async (tx) => {
+      if (input.categoryIds) {
+        await tx.seriesCategory.deleteMany({ where: { seriesId } });
+        await tx.seriesCategory.createMany({
+          data: Array.from(new Set(input.categoryIds)).map((categoryId) => ({ seriesId, categoryId })),
+        });
+      }
+      if (input.tagIds) {
+        await tx.seriesTag.deleteMany({ where: { seriesId } });
+        await tx.seriesTag.createMany({
+          data: Array.from(new Set(input.tagIds)).map((tagId) => ({ seriesId, tagId })),
+        });
+      }
+
+      return tx.series.update({
+        where: { id: seriesId },
+        data: {
+          title: input.title,
+          synopsis: input.synopsis,
+          ...(input.posterUrl !== undefined ? { posterUrl: input.posterUrl || null } : {}),
+          ...(input.backdropUrl !== undefined ? { backdropUrl: input.backdropUrl || null } : {}),
+          releaseYear: input.releaseYear,
+          language: input.language,
+          maturityRating: input.maturityRating,
+          status: input.status,
+        },
+        include: {
+          categories: { include: { category: true } },
+          tags: { include: { tag: true } },
+          seasons: { orderBy: { seasonNumber: 'asc' } },
+        },
+      });
+    });
+  }
+
+  async createSeason(
+    channelId: string,
+    seriesId: string,
+    input: { seasonNumber: number; title?: string; synopsis?: string; releaseYear?: number },
+  ) {
+    const series = await this.prisma.series.findFirst({ where: { id: seriesId, channelId } });
+    if (!series) throw new NotFoundException('Drama / Series not found in this channel');
+
+    const exists = await this.prisma.season.findUnique({
+      where: { seriesId_seasonNumber: { seriesId, seasonNumber: input.seasonNumber } },
+    });
+    if (exists) {
+      throw new ConflictException(`Season ${input.seasonNumber} already exists for "${series.title}"`);
+    }
+
+    return this.prisma.season.create({
+      data: {
+        seriesId,
+        seasonNumber: input.seasonNumber,
+        title: input.title || `Season ${input.seasonNumber}`,
+        synopsis: input.synopsis,
+        releaseYear: input.releaseYear ?? series.releaseYear ?? new Date().getFullYear(),
+      },
+    });
+  }
+
   async createVideoDraft(
     channelId: string,
     uploaderId: string,
@@ -201,6 +382,8 @@ export class ChannelsService {
       releaseYear?: number;
       language: string;
       maturityRating: string;
+      posterUrl?: string;
+      thumbnailUrl?: string;
       categoryIds: string[];
       tagIds: string[];
       talentCredits: Array<{
@@ -234,6 +417,8 @@ export class ChannelsService {
         releaseYear: input.releaseYear,
         language: input.language,
         maturityRating: input.maturityRating,
+        posterUrl: input.posterUrl || null,
+        thumbnailUrl: input.thumbnailUrl || null,
         status: VideoStatus.DRAFT,
         categories: {
           create: Array.from(new Set(input.categoryIds)).map((categoryId) => ({ categoryId })),

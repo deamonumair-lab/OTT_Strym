@@ -18,6 +18,7 @@
     "seed:videos": "tsx scripts/seed-videos.ts",
     "seed:ads": "tsx scripts/seed-ads.ts",
     "seed:campaigns": "tsx scripts/seed-campaigns-ratings.ts",
+    "seed:studios": "tsx scripts/seed-studios-library.ts",
     "infra:up": "docker compose up -d",
     "infra:down": "docker compose down"
   },

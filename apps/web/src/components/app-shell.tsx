@@ -100,8 +100,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         : 'text-[#a1a1aa] hover:bg-[#18181b] hover:text-[#f9fafb]'
     }`;
 
-  // Dedicated full-width shell for the Advertiser Portal (no viewer sidebar or viewer header)
-  if (pathname.startsWith('/advertiser')) {
+  // Dedicated full-width shells for the Advertiser Portal & Channel Portal (no viewer sidebar or viewer header)
+  if (pathname.startsWith('/advertiser') || pathname.startsWith('/studio')) {
     return <div className="min-h-screen bg-[#0f0f0f] text-[#f9fafb]">{children}</div>;
   }
 
