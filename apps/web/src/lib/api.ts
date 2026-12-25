@@ -57,10 +57,13 @@ export interface VideoCardData {
   hlsManifestUrl?: string | null;
   durationSeconds: number;
   status: string;
+  publishedAt?: string | null;
+  viewCount?: number;
   episodeNumber?: number | null;
   isSponsored?: boolean;
   sponsoredByName?: string | null;
   sponsoredCredits?: number;
+  sponsoredUntil?: string | null;
   channel?: { id: string; name: string; slug: string; isVerified?: boolean };
   season?: {
     id?: string;
@@ -98,10 +101,15 @@ export interface SeriesDetailData {
 export interface ResolvedAdBreak {
   slotId: string | null;
   adType: 'PRE_ROLL' | 'MID_ROLL' | 'POST_ROLL' | 'L_BAND_STATIC';
+  inventoryTier?: 'TIER_A' | 'TIER_AB' | 'TIER_B' | 'TIER_C';
   timestampSeconds: number | null;
-  source: 'LOCAL_BID' | 'VAST_FALLBACK' | 'SPONSOR_BUMPER';
+  skipAfterSeconds?: number | null;
+  source: 'CAMPAIGN_AUCTION' | 'LOCAL_BID' | 'VAST_FALLBACK' | 'SPONSOR_BUMPER';
+  campaignId?: string;
   bidId?: string;
   creativeId?: string;
+  advertiserName?: string;
+  cpmCredits?: number;
   title?: string;
   mediaUrl?: string;
   verticalBannerUrl?: string | null;
@@ -116,6 +124,7 @@ export interface PlaybackManifestResponse {
   hlsManifestUrl: string;
   durationSeconds: number;
   viewerTier: 'FREE' | 'GOLD' | 'PLATINUM';
+  dealType?: 'LICENSED' | 'REV_SHARE';
   ads: {
     preRoll: ResolvedAdBreak | null;
     midRolls: ResolvedAdBreak[];
@@ -124,7 +133,129 @@ export interface PlaybackManifestResponse {
   };
 }
 
+export type RatingTypeValue = 'THUMBS_DOWN' | 'THUMBS_UP' | 'DOUBLE_THUMBS_UP';
+
+export interface VideoRatingSummary {
+  videoId: string;
+  counts: {
+    THUMBS_DOWN: number;
+    THUMBS_UP: number;
+    DOUBLE_THUMBS_UP: number;
+    total: number;
+  };
+  approvalRate: number;
+  myRating: RatingTypeValue | null;
+}
+
+export interface AdCampaignItem {
+  id: string;
+  name: string;
+  inventoryTier: 'TIER_A' | 'TIER_AB' | 'TIER_B' | 'TIER_C';
+  scope: 'PLATFORM' | 'CATEGORY' | 'SERIES';
+  status: 'ACTIVE' | 'PAUSED' | 'COMPLETED';
+  cpmCredits: number;
+  cpmPkr: number;
+  budgetCredits: number;
+  budgetPkr: number;
+  spentPkr: number;
+  spentCredits: number;
+  remainingPkr: number;
+  remainingCredits: number;
+  maxImpressions: number;
+  deliveredImpressions: number;
+  remainingImpressions: number;
+  progressPercent: number;
+  startsAt: string;
+  endsAt?: string | null;
+  createdAt: string;
+  advertiser: { id: string; companyName: string };
+  creative: {
+    id: string;
+    title: string;
+    format: 'VIDEO' | 'L_BAND_BANNER';
+    mediaUrl: string;
+    durationSeconds: number;
+  };
+  targetCategory?: { id: string; name: string; slug: string } | null;
+  targetSeries?: { id: string; title: string; slug: string } | null;
+  auctionRank: number | null;
+  totalCompetitors: number;
+  isLeadingAuction: boolean;
+  leadingCpmCredits: number | null;
+  leadingCompanyName: string | null;
+  metrics: {
+    trackedImpressions: number;
+    uniqueReach: number;
+    completes: number;
+    skips: number;
+    clicks: number;
+    vtrPercent: number;
+  };
+}
+
+export interface WhatsHotItem {
+  videoId: string;
+  title: string;
+  slug: string;
+  type: 'MOVIE' | 'EPISODE' | 'SHORT_FILM';
+  lane: 'PREMIUM_CATALOG' | 'YOUNG_TALENT';
+  posterUrl?: string | null;
+  thumbnailUrl?: string | null;
+  publishedAt?: string | null;
+  viewCount: number;
+  durationSeconds: number;
+  dealType: 'LICENSED' | 'REV_SHARE';
+  revenueSharePercent: number;
+  isSponsored: boolean;
+  sponsoredByName?: string | null;
+  channel?: { id: string; name: string; slug: string };
+  series?: { id: string; title: string; slug: string } | null;
+  seasonNumber?: number | null;
+  episodeNumber?: number | null;
+  categories: Array<{ id: string; name: string; slug: string }>;
+  ratings: {
+    doubleThumbsUp: number;
+    thumbsUp: number;
+    thumbsDown: number;
+    total: number;
+    approvalRate: number;
+    loveRate: number;
+  };
+  hotScore: number;
+  activeCompetingCampaigns: number;
+  topCpmCredits: number | null;
+}
+
 const TOKEN_STORAGE_KEY = 'pak_ott_access_token';
+
+let inflightRefresh: Promise<string | null> | null = null;
+
+async function refreshAccessTokenOnce(): Promise<string | null> {
+  if (typeof window === 'undefined') return null;
+  if (!inflightRefresh) {
+    inflightRefresh = (async () => {
+      try {
+        const res = await fetch(`${API_BASE_URL}/auth/refresh`, {
+          method: 'POST',
+          credentials: 'include',
+          cache: 'no-store',
+        });
+        if (!res.ok) return null;
+        const data = (await res.json()) as { accessToken?: string };
+        if (data.accessToken) {
+          setStoredAccessToken(data.accessToken);
+          return data.accessToken;
+        }
+        return null;
+      } catch {
+        return null;
+      } finally {
+        inflightRefresh = null;
+      }
+    })();
+  }
+  return inflightRefresh;
+}
 
 export function getStoredAccessToken(): string | null {
   if (typeof window === 'undefined') return null;
@@ -147,21 +278,41 @@ export async function apiFetch<T>(
   const { token, headers, ...rest } = options;
   const authToken = token !== undefined ? token : getStoredAccessToken();
 
-  const mergedHeaders: Record<string, string> = {
-    ...(rest.body && !(rest.body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}),
-    ...(headers as Record<string, string>),
+  const buildHeaders = (bearer: string | null) => {
+    const h: Record<string, string> = {
+      ...(rest.body && !(rest.body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}),
+      ...(headers as Record<string, string>),
+    };
+    if (bearer) h.Authorization = `Bearer ${bearer}`;
+    return h;
   };
 
-  if (authToken) {
-    mergedHeaders.Authorization = `Bearer ${authToken}`;
-  }
-
-  const res = await fetch(`${API_BASE_URL}${path}`, {
+  let res = await fetch(`${API_BASE_URL}${path}`, {
     ...rest,
-    headers: mergedHeaders,
+    headers: buildHeaders(authToken),
     credentials: 'include',
     cache: 'no-store',
   });
+
+  // Automatically refresh an expired 15m JWT access token once on 401
+  const canAutoRefresh =
+    res.status === 401 &&
+    token === undefined &&
+    !path.startsWith('/auth/refresh') &&
+    !path.startsWith('/auth/login') &&
+    !path.startsWith('/auth/dev-switch');
+
+  if (canAutoRefresh) {
+    const newToken = await refreshAccessTokenOnce();
+    if (newToken) {
+      res = await fetch(`${API_BASE_URL}${path}`, {
+        ...rest,
+        headers: buildHeaders(newToken),
+        credentials: 'include',
+        cache: 'no-store',
+      });
+    }
+  }
 
   if (!res.ok) {
     let message = `API Error (${res.status})`;

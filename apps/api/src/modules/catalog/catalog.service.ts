@@ -1,5 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { ContentLane, Prisma, VideoStatus, VideoType } from '@prisma/client';
+import { ContentLane, Prisma, RatingType, VideoStatus, VideoType } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.module';
 
 const VIDEO_CARD_INCLUDE = {
@@ -185,5 +185,63 @@ export class CatalogService {
     });
     if (!video) throw new NotFoundException('Video not found');
     return video;
+  }
+
+  async getVideoRatings(idOrSlug: string, userId?: string) {
+    const video = await this.prisma.video.findFirst({
+      where: { OR: [{ id: idOrSlug }, { slug: idOrSlug }] },
+      select: { id: true, title: true },
+    });
+    if (!video) throw new NotFoundException('Video not found');
+
+    const ratings = await this.prisma.videoRating.findMany({
+      where: { videoId: video.id },
+      select: { userId: true, rating: true },
+    });
+
+    const doubleThumbsUp = ratings.filter((r) => r.rating === RatingType.DOUBLE_THUMBS_UP).length;
+    const thumbsUp = ratings.filter((r) => r.rating === RatingType.THUMBS_UP).length;
+    const thumbsDown = ratings.filter((r) => r.rating === RatingType.THUMBS_DOWN).length;
+    const total = ratings.length;
+    const approvalRate = total > 0 ? Math.round(((doubleThumbsUp + thumbsUp) / total) * 100) : 0;
+    const myRating = userId ? (ratings.find((r) => r.userId === userId)?.rating ?? null) : null;
+
+    return {
+      videoId: video.id,
+      counts: {
+        THUMBS_DOWN: thumbsDown,
+        THUMBS_UP: thumbsUp,
+        DOUBLE_THUMBS_UP: doubleThumbsUp,
+        total,
+      },
+      approvalRate,
+      myRating,
+    };
+  }
+
+  async rateVideo(idOrSlug: string, userId: string, rating: RatingType | null) {
+    const video = await this.prisma.video.findFirst({
+      where: { OR: [{ id: idOrSlug }, { slug: idOrSlug }] },
+      select: { id: true },
+    });
+    if (!video) throw new NotFoundException('Video not found');
+
+    const existing = await this.prisma.videoRating.findUnique({
+      where: { videoId_userId: { videoId: video.id, userId } },
+    });
+
+    if (rating === null || existing?.rating === rating) {
+      if (existing) {
+        await this.prisma.videoRating.delete({ where: { id: existing.id } });
+      }
+    } else {
+      await this.prisma.videoRating.upsert({
+        where: { videoId_userId: { videoId: video.id, userId } },
+        update: { rating },
+        create: { videoId: video.id, userId, rating },
+      });
+    }
+
+    return this.getVideoRatings(video.id, userId);
   }
 }

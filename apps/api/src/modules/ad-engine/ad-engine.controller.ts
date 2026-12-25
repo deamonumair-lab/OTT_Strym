@@ -4,22 +4,29 @@ import {
   Get,
   HttpCode,
   HttpStatus,
+  MessageEvent,
   Param,
+  Patch,
   Post,
   Put,
   Query,
+  Sse,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 import {
   AdCreativeFormat,
   AdEventType,
+  AdInventoryTier,
   AdType,
   BreakpointMode,
+  CampaignScope,
+  CampaignStatus,
   ChannelRole,
   UserRole,
   ViewerTier,
 } from '@prisma/client';
+import { Observable } from 'rxjs';
 import { z } from 'zod';
 import { AuthUser, ChannelRoles, CurrentUser, Roles } from '../../common/decorators/auth.decorators';
 import { RolesGuard } from '../../common/guards/roles.guard';
@@ -50,6 +57,24 @@ const CreateCreativeSchema = z.object({
   durationSeconds: z.number().int().positive().max(120),
 });
 
+const CreateCampaignSchema = z.object({
+  name: z.string().min(2).max(150),
+  creativeId: z.string().min(1),
+  inventoryTier: z.nativeEnum(AdInventoryTier),
+  scope: z.nativeEnum(CampaignScope).default(CampaignScope.PLATFORM),
+  targetCategoryId: z.string().min(1).optional(),
+  targetSeriesId: z.string().min(1).optional(),
+  cpmCredits: z.number().int().positive().max(10_000),
+  budgetCredits: z.number().int().positive().max(500_000),
+  endsAt: z.string().datetime().optional(),
+});
+
+const UpdateCampaignSchema = z.object({
+  status: z.nativeEnum(CampaignStatus).optional(),
+  cpmCredits: z.number().int().positive().max(10_000).optional(),
+  addBudgetCredits: z.number().int().positive().max(500_000).optional(),
+});
+
 const PlaceBidBodySchema = z.object({
   slotId: z.string().min(1),
   creativeId: z.string().min(1),
@@ -73,12 +98,13 @@ const AdEventBodySchema = z.object({
   videoId: z.string().min(1),
   slotId: z.string().optional(),
   bidId: z.string().optional(),
+  campaignId: z.string().optional(),
   creativeId: z.string().optional(),
   sessionId: z.string().min(4).max(128),
   eventType: z.nativeEnum(AdEventType),
 });
 
-@ApiTags('Ad Engine (PKR Bidding, Wallet & Analytics)')
+@ApiTags('Ad Engine (CPM Campaigns, PKR Bidding, Wallet & Analytics)')
 @Controller('ads')
 export class AdEngineController {
   constructor(private readonly adEngine: AdEngineService) {}
@@ -87,7 +113,7 @@ export class AdEngineController {
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.ADVERTISER, UserRole.ADMIN)
-  @ApiOperation({ summary: 'View Advertiser PKR wallet balance, escrow & ledger' })
+  @ApiOperation({ summary: 'View Advertiser Strym Credits wallet balance, escrow & ledger' })
   getWallet(@CurrentUser() user: AuthUser) {
     return this.adEngine.getWallet(user.id);
   }
@@ -137,6 +163,59 @@ export class AdEngineController {
     return this.adEngine.createCreative(user.id, body);
   }
 
+  // --- Campaign-First Unified CPM Auction ---
+
+  @Get('campaigns')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADVERTISER, UserRole.ADMIN)
+  @ApiOperation({ summary: 'List CPM ad campaigns with live auction rank, quota burn & tier floors' })
+  listCampaigns(@CurrentUser() user: AuthUser) {
+    return this.adEngine.listCampaigns(user);
+  }
+
+  @Post('campaigns')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADVERTISER, UserRole.ADMIN)
+  @ApiOperation({ summary: 'Launch a new CPM campaign (Smart Platform Run, Category, or Series targeting)' })
+  createCampaign(
+    @CurrentUser() user: AuthUser,
+    @Body(new ZodValidationPipe(CreateCampaignSchema)) body: z.infer<typeof CreateCampaignSchema>,
+  ) {
+    return this.adEngine.createCampaign(user.id, body);
+  }
+
+  @Patch('campaigns/:id')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADVERTISER, UserRole.ADMIN)
+  @ApiOperation({ summary: 'Pause/resume, adjust CPM bid, add budget, or stop a campaign' })
+  updateCampaign(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body(new ZodValidationPipe(UpdateCampaignSchema)) body: z.infer<typeof UpdateCampaignSchema>,
+  ) {
+    return this.adEngine.updateCampaign(user, id, body);
+  }
+
+  // --- What's Hot (Viewer Insights & Thumbs Sentiment) ---
+
+  @Get('whats-hot')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADVERTISER, UserRole.ADMIN)
+  @ApiOperation({ summary: 'Viewer-driven trending shows with Thumbs Up / Double Thumbs Up / Thumbs Down sentiment' })
+  getWhatsHot() {
+    return this.adEngine.getWhatsHot();
+  }
+
+  @Sse('stream')
+  @ApiOperation({ summary: 'Server-Sent Events stream for real-time campaign, bid, sponsorship, and wallet updates' })
+  streamMarketEvents(): Observable<MessageEvent> {
+    return this.adEngine.getMarketEventsStream();
+  }
+
   @Get('slots')
   @ApiQuery({ name: 'videoId', required: false })
   @ApiQuery({ name: 'adType', required: false, enum: AdType })
@@ -150,7 +229,7 @@ export class AdEngineController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.ADVERTISER, UserRole.ADMIN)
   @ApiOperation({
-    summary: 'Place a PKR bid (atomic escrow, outbid refund & Redis winning-ad cache)',
+    summary: 'Place a direct slot PKR bid (atomic escrow, outbid refund & Redis winning-ad cache)',
   })
   placeBid(
     @CurrentUser() user: AuthUser,
@@ -174,7 +253,9 @@ export class AdEngineController {
   @Post('events')
   @HttpCode(HttpStatus.OK)
   @UseGuards(OptionalJwtAuthGuard)
-  @ApiOperation({ summary: 'Log deduplicated IMPRESSION, COMPLETE, SKIP, or CLICK ad events' })
+  @ApiOperation({
+    summary: 'Log deduplicated IMPRESSION, COMPLETE, SKIP, or CLICK ad events with live CPM credit burn',
+  })
   trackEvent(
     @Body(new ZodValidationPipe(AdEventBodySchema)) body: z.infer<typeof AdEventBodySchema>,
     @CurrentUser() user?: AuthUser,
@@ -186,7 +267,7 @@ export class AdEngineController {
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.ADVERTISER, UserRole.ADMIN)
-  @ApiOperation({ summary: 'View deduplicated Unique Reach & View-Through Rate (VTR %) analytics' })
+  @ApiOperation({ summary: 'View deduplicated Unique Reach, VTR %, and per-ad campaign performance' })
   getAnalytics(@CurrentUser() user: AuthUser) {
     return this.adEngine.getAdvertiserAnalytics(user);
   }
@@ -201,7 +282,7 @@ export class PlaybackController {
   @UseGuards(OptionalJwtAuthGuard)
   @ApiQuery({ name: 'tierOverride', required: false, enum: ViewerTier, description: 'Dev-only tier preview' })
   @ApiOperation({
-    summary: 'Resolve HLS stream URL + tier-based ad schedule (Local PKR Bids -> VAST Fallback)',
+    summary: 'Resolve HLS stream URL + tier-based ad schedule (CPM Campaign Auction -> Local Bid -> VAST Fallback)',
   })
   getManifest(
     @Param('videoId') videoId: string,

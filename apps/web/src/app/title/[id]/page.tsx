@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { CheckCircle2, Play } from 'lucide-react';
+import { VideoRatingBar } from '@/components/video-rating-bar';
 import { apiFetch, formatDuration, SeriesDetailData, VideoCardData } from '@/lib/api';
 import { DEMO_ART, getDemoStill } from '@/lib/demo-art';
 
@@ -100,6 +101,7 @@ export default function TitleDetailPage() {
                 <Play className="h-4 w-4 fill-current" />
                 Play Now
               </Link>
+              <VideoRatingBar videoIdOrSlug={video.slug} />
               {video.tags?.map(({ tag }) => (
                 <Link
                   key={tag.id}

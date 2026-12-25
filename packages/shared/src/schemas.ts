@@ -2,10 +2,13 @@ import { z } from 'zod';
 import {
   AdCreativeFormat,
   AdEventType,
+  AdInventoryTier,
   AdType,
   BreakpointMode,
+  CampaignScope,
   ChannelRole,
   ContentLane,
+  RatingType,
   TalentRoleType,
   UserRole,
   VideoType,
@@ -89,9 +92,26 @@ export const AdEventSchema = z.object({
   videoId: z.string(),
   slotId: z.string().optional(),
   bidId: z.string().optional(),
+  campaignId: z.string().optional(),
   creativeId: z.string().optional(),
   sessionId: z.string().min(8).max(128),
   eventType: z.nativeEnum(AdEventType),
+});
+
+export const CreateAdCampaignSchema = z.object({
+  name: z.string().min(2).max(150),
+  creativeId: z.string(),
+  inventoryTier: z.nativeEnum(AdInventoryTier),
+  scope: z.nativeEnum(CampaignScope).default(CampaignScope.PLATFORM),
+  targetCategoryId: z.string().optional(),
+  targetSeriesId: z.string().optional(),
+  cpmCredits: z.number().int().positive(),
+  budgetCredits: z.number().int().positive(),
+  endsAt: z.string().datetime().optional(),
+});
+
+export const RateVideoSchema = z.object({
+  rating: z.nativeEnum(RatingType),
 });
 
 export const AddChannelMemberSchema = z.object({
@@ -112,10 +132,15 @@ export type AddChannelMemberInput = z.infer<typeof AddChannelMemberSchema>;
 export interface ResolvedAdBreak {
   slotId: string | null;
   adType: AdType;
+  inventoryTier?: AdInventoryTier;
   timestampSeconds: number | null;
-  source: 'LOCAL_BID' | 'VAST_FALLBACK' | 'SPONSOR_BUMPER';
+  skipAfterSeconds: number | null;
+  source: 'CAMPAIGN_AUCTION' | 'LOCAL_BID' | 'VAST_FALLBACK' | 'SPONSOR_BUMPER';
+  campaignId?: string;
   bidId?: string;
   creativeId?: string;
+  advertiserName?: string;
+  cpmCredits?: number;
   title?: string;
   mediaUrl?: string;
   verticalBannerUrl?: string;

@@ -10,7 +10,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { ContentLane, UserRole } from '@prisma/client';
+import { ContentDealType, ContentLane, UserRole } from '@prisma/client';
 import { z } from 'zod';
 import { AuthUser, CurrentUser, Roles } from '../../common/decorators/auth.decorators';
 import { RolesGuard } from '../../common/guards/roles.guard';
@@ -60,6 +60,19 @@ const GlobalAdConfigSchema = z.object({
   goldMaxMidRolls: z.number().int().min(0).max(5).optional(),
   lBandDurationSeconds: z.number().int().min(10).max(15).optional(),
   autoBreakpointIntervalSec: z.number().int().min(60).max(3600).optional(),
+  tierAMinCpmCredits: z.number().int().min(1).max(1000).optional(),
+  tierABMinCpmCredits: z.number().int().min(1).max(1000).optional(),
+  tierBMinCpmCredits: z.number().int().min(1).max(1000).optional(),
+  tierCMinCpmCredits: z.number().int().min(1).max(1000).optional(),
+  goldSkipAfterSeconds: z.number().int().min(5).max(120).optional(),
+  platinumPreRollSkipAfterSeconds: z.number().int().min(5).max(120).optional(),
+  postRollSkipAfterSeconds: z.number().int().min(5).max(60).optional(),
+});
+
+const ContentDealSchema = z.object({
+  dealType: z.nativeEnum(ContentDealType),
+  revenueSharePercent: z.number().int().min(0).max(100).optional(),
+  applyToVideos: z.boolean().optional(),
 });
 
 @ApiTags('Admin (Curated Taxonomy, Moderation & Global Ad Rules)')
@@ -163,10 +176,35 @@ export class AdminController {
   }
 
   @Put('ad-config')
-  @ApiOperation({ summary: 'Update global ad rules (Platinum bumper, fallback VAST URL, tier caps)' })
+  @ApiOperation({ summary: 'Update global ad rules, tier CPM floors & skip thresholds' })
   updateAdConfig(
     @Body(new ZodValidationPipe(GlobalAdConfigSchema)) body: z.infer<typeof GlobalAdConfigSchema>,
   ) {
     return this.adminService.updateGlobalAdConfig(body);
+  }
+
+  // --- Content Deal Types (LICENSED vs REV_SHARE) ---
+  @Get('deals')
+  @ApiOperation({ summary: 'List channels and videos with their LICENSED vs REV_SHARE revenue split' })
+  listDeals() {
+    return this.adminService.listContentDeals();
+  }
+
+  @Patch('channels/:channelId/deal')
+  @ApiOperation({ summary: 'Update a Channel dealType (LICENSED vs REV_SHARE) and revenueSharePercent' })
+  updateChannelDeal(
+    @Param('channelId') channelId: string,
+    @Body(new ZodValidationPipe(ContentDealSchema)) body: z.infer<typeof ContentDealSchema>,
+  ) {
+    return this.adminService.updateChannelDeal(channelId, body);
+  }
+
+  @Patch('videos/:videoId/deal')
+  @ApiOperation({ summary: 'Update a Video dealType (LICENSED vs REV_SHARE) and revenueSharePercent' })
+  updateVideoDeal(
+    @Param('videoId') videoId: string,
+    @Body(new ZodValidationPipe(ContentDealSchema)) body: z.infer<typeof ContentDealSchema>,
+  ) {
+    return this.adminService.updateVideoDeal(videoId, body);
   }
 }

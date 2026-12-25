@@ -119,6 +119,36 @@ enum ModerationStatus {
   REJECTED
 }
 
+enum AdInventoryTier {
+  TIER_A
+  TIER_AB
+  TIER_B
+  TIER_C
+}
+
+enum ContentDealType {
+  LICENSED
+  REV_SHARE
+}
+
+enum CampaignScope {
+  PLATFORM
+  CATEGORY
+  SERIES
+}
+
+enum CampaignStatus {
+  ACTIVE
+  PAUSED
+  COMPLETED
+}
+
+enum RatingType {
+  THUMBS_DOWN
+  THUMBS_UP
+  DOUBLE_THUMBS_UP
+}
+
 // -----------------------------------------------------------------------------
 // 1. Auth & Users
 // -----------------------------------------------------------------------------
@@ -144,6 +174,7 @@ model User {
   adEvents           AdEvent[]
   watchHistory       WatchHistory[]
   moderationLogs     ModerationLog[]
+  videoRatings       VideoRating[]
 
   @@index([role])
   @@index([viewerTier])
@@ -173,10 +204,12 @@ model Channel {
   description       String?
   logoUrl           String?
   bannerUrl         String?
-  isVerified        Boolean  @default(false)
-  payoutAccountIban String?
-  createdAt         DateTime @default(now())
-  updatedAt         DateTime @updatedAt
+  isVerified          Boolean         @default(false)
+  payoutAccountIban   String?
+  dealType            ContentDealType @default(REV_SHARE)
+  revenueSharePercent Int             @default(70)
+  createdAt           DateTime        @default(now())
+  updatedAt           DateTime        @updatedAt
 
   members ChannelMember[]
   series  Series[]
@@ -213,8 +246,9 @@ model Category {
   createdAt   DateTime     @default(now())
   updatedAt   DateTime     @updatedAt
 
-  videos VideoCategory[]
-  series SeriesCategory[]
+  videos      VideoCategory[]
+  series      SeriesCategory[]
+  adCampaigns AdCampaign[]
 
   @@index([lane, sortOrder])
 }
@@ -292,10 +326,11 @@ model Series {
   createdAt      DateTime    @default(now())
   updatedAt      DateTime    @updatedAt
 
-  channel    Channel          @relation(fields: [channelId], references: [id], onDelete: Cascade)
-  seasons    Season[]
-  categories SeriesCategory[]
-  tags       SeriesTag[]
+  channel     Channel          @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  seasons     Season[]
+  categories  SeriesCategory[]
+  tags        SeriesTag[]
+  adCampaigns AdCampaign[]
 
   @@index([lane, status])
   @@index([channelId])
@@ -344,7 +379,9 @@ model Video {
   transcodeError  String?
 
   // Ad breakpoints configuration
-  breakpointMode  BreakpointMode  @default(AUTO)
+  breakpointMode      BreakpointMode  @default(AUTO)
+  dealType            ContentDealType @default(REV_SHARE)
+  revenueSharePercent Int             @default(70)
 
   // Publishing & Moderation
   status          VideoStatus     @default(DRAFT)
@@ -371,6 +408,7 @@ model Video {
   adSlots       AdSlot[]
   adEvents      AdEvent[]
   watchHistory  WatchHistory[]
+  ratings       VideoRating[]
 
   @@index([lane, status])
   @@index([type, status])
@@ -438,20 +476,43 @@ model WatchHistory {
   @@index([userId, updatedAt])
 }
 
+model VideoRating {
+  id        String     @id @default(cuid())
+  videoId   String
+  userId    String
+  rating    RatingType
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+
+  video Video @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([videoId, userId])
+  @@index([videoId, rating])
+  @@index([userId])
+}
+
 // -----------------------------------------------------------------------------
 // 6. Hybrid Advertising Engine (PKR Local Bidding + Fallback + Deduplicated Events)
 // -----------------------------------------------------------------------------
 
 model GlobalAdConfig {
-  id                        String   @id @default("default")
-  platinumSponsorBumperUrl  String?
-  platinumBumperEnabled     Boolean  @default(true)
-  defaultFallbackVastUrl    String
-  freeMaxMidRolls           Int      @default(5)
-  goldMaxMidRolls           Int      @default(2)
-  lBandDurationSeconds      Int      @default(12)
-  autoBreakpointIntervalSec Int      @default(480)
-  updatedAt                 DateTime @updatedAt
+  id                              String   @id @default("default")
+  platinumSponsorBumperUrl        String?
+  platinumBumperEnabled           Boolean  @default(true)
+  defaultFallbackVastUrl          String
+  freeMaxMidRolls                 Int      @default(3)
+  goldMaxMidRolls                 Int      @default(3)
+  lBandDurationSeconds            Int      @default(12)
+  autoBreakpointIntervalSec       Int      @default(480)
+  tierAMinCpmCredits              Int      @default(15)
+  tierABMinCpmCredits             Int      @default(12)
+  tierBMinCpmCredits              Int      @default(8)
+  tierCMinCpmCredits              Int      @default(5)
+  goldSkipAfterSeconds            Int      @default(30)
+  platinumPreRollSkipAfterSeconds Int      @default(30)
+  postRollSkipAfterSeconds        Int      @default(15)
+  updatedAt                       DateTime @updatedAt
 }
 
 model AdBreakpoint {
@@ -481,6 +542,7 @@ model AdvertiserProfile {
   wallet    AdvertiserWallet?
   creatives AdCreative[]
   bids      AdBid[]
+  campaigns AdCampaign[]
 }
 
 model AdvertiserWallet {
@@ -526,6 +588,7 @@ model AdCreative {
 
   advertiser AdvertiserProfile @relation(fields: [advertiserId], references: [id], onDelete: Cascade)
   bids       AdBid[]
+  campaigns  AdCampaign[]
   events     AdEvent[]
 
   @@index([advertiserId, format])
@@ -572,27 +635,66 @@ model AdBid {
   @@index([advertiserId, status])
 }
 
+model AdCampaign {
+  id                   String          @id @default(cuid())
+  advertiserId         String
+  creativeId           String
+  name                 String
+  inventoryTier        AdInventoryTier
+  scope                CampaignScope   @default(PLATFORM)
+  targetCategoryId     String?
+  targetSeriesId       String?
+  cpmCredits           Int
+  budgetCredits        Int
+  budgetPkr            Int
+  spentPkr             Float           @default(0)
+  maxImpressions       Int
+  deliveredImpressions Int             @default(0)
+  status               CampaignStatus  @default(ACTIVE)
+  startsAt             DateTime        @default(now())
+  endsAt               DateTime?
+  createdAt            DateTime        @default(now())
+  updatedAt            DateTime        @updatedAt
+
+  advertiser     AdvertiserProfile @relation(fields: [advertiserId], references: [id], onDelete: Cascade)
+  creative       AdCreative        @relation(fields: [creativeId], references: [id], onDelete: Cascade)
+  targetCategory Category?         @relation(fields: [targetCategoryId], references: [id], onDelete: SetNull)
+  targetSeries   Series?           @relation(fields: [targetSeriesId], references: [id], onDelete: SetNull)
+  events         AdEvent[]
+
+  @@index([status, inventoryTier, cpmCredits])
+  @@index([advertiserId, status])
+  @@index([targetCategoryId])
+  @@index([targetSeriesId])
+}
+
 model AdEvent {
-  id         String      @id @default(cuid())
-  videoId    String
-  slotId     String?
-  bidId      String?
-  creativeId String?
-  userId     String?
-  sessionId  String
-  eventType  AdEventType
-  viewerTier ViewerTier
-  dedupeKey  String      @unique
-  createdAt  DateTime    @default(now())
+  id               String      @id @default(cuid())
+  videoId          String
+  slotId           String?
+  bidId            String?
+  campaignId       String?
+  creativeId       String?
+  userId           String?
+  sessionId        String
+  eventType        AdEventType
+  viewerTier       ViewerTier
+  revenuePkr       Float       @default(0)
+  channelSharePkr  Float       @default(0)
+  platformSharePkr Float       @default(0)
+  dedupeKey        String      @unique
+  createdAt        DateTime    @default(now())
 
   video    Video       @relation(fields: [videoId], references: [id], onDelete: Cascade)
   slot     AdSlot?     @relation(fields: [slotId], references: [id], onDelete: SetNull)
   bid      AdBid?      @relation(fields: [bidId], references: [id], onDelete: SetNull)
+  campaign AdCampaign? @relation(fields: [campaignId], references: [id], onDelete: SetNull)
   creative AdCreative? @relation(fields: [creativeId], references: [id], onDelete: SetNull)
   user     User?       @relation(fields: [userId], references: [id], onDelete: SetNull)
 
   @@index([creativeId, eventType])
   @@index([bidId, eventType])
+  @@index([campaignId, eventType])
   @@index([videoId, createdAt])
 }
 

@@ -61,6 +61,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     void refreshProfile();
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === 'pak_ott_access_token') {
+        void refreshProfile();
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
   }, [refreshProfile]);
 
   const login = useCallback(async (email: string, password: string) => {

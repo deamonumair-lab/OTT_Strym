@@ -5,6 +5,7 @@ import { useParams } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import { ArrowLeft, CheckCircle2, Maximize2, Play } from 'lucide-react';
 import { HybridAdPlayer } from '@/components/hybrid-ad-player';
+import { VideoRatingBar } from '@/components/video-rating-bar';
 import { useAuth } from '@/context/auth-context';
 import { apiFetch, formatDuration, PlaybackManifestResponse, VideoCardData } from '@/lib/api';
 import { DEMO_ART, getDemoStill } from '@/lib/demo-art';
@@ -91,20 +92,24 @@ export default function WatchPage() {
                 </h1>
               </div>
 
-              <div className="flex items-center gap-2.5">
-                <img
-                  src={DEMO_ART.channelAvatar}
-                  alt={video.channel?.name || 'Channel'}
-                  className="h-8 w-8 rounded-full border border-[#2e2e32] object-cover"
-                />
-                <div>
-                  <p className="text-xs font-semibold text-[#f9fafb]">
-                    {video.channel?.name || 'Strym Originals'}
-                  </p>
-                  <p className="text-[11px] text-[#a1a1aa]">
-                    {formatDuration(video.durationSeconds)} • {video.maturityRating}
-                  </p>
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="flex items-center gap-2.5">
+                  <img
+                    src={DEMO_ART.channelAvatar}
+                    alt={video.channel?.name || 'Channel'}
+                    className="h-8 w-8 rounded-full border border-[#2e2e32] object-cover"
+                  />
+                  <div>
+                    <p className="text-xs font-semibold text-[#f9fafb]">
+                      {video.channel?.name || 'Strym Originals'}
+                    </p>
+                    <p className="text-[11px] text-[#a1a1aa]">
+                      {formatDuration(video.durationSeconds)} • {video.maturityRating}
+                    </p>
+                  </div>
                 </div>
+
+                <VideoRatingBar videoIdOrSlug={video.slug} />
               </div>
 
               <p className="text-sm leading-relaxed text-[#a1a1aa]">{video.synopsis}</p>

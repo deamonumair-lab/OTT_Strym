@@ -1,5 +1,6 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import {
+  ContentDealType,
   ContentLane,
   ModerationStatus,
   VerificationStatus,
@@ -211,6 +212,13 @@ export class AdminService {
     goldMaxMidRolls?: number;
     lBandDurationSeconds?: number;
     autoBreakpointIntervalSec?: number;
+    tierAMinCpmCredits?: number;
+    tierABMinCpmCredits?: number;
+    tierBMinCpmCredits?: number;
+    tierCMinCpmCredits?: number;
+    goldSkipAfterSeconds?: number;
+    platinumPreRollSkipAfterSeconds?: number;
+    postRollSkipAfterSeconds?: number;
   }) {
     return this.prisma.globalAdConfig.upsert({
       where: { id: 'default' },
@@ -223,10 +231,105 @@ export class AdminService {
           'https://pubads.g.doubleclick.net/gampad/ads',
         platinumSponsorBumperUrl: input.platinumSponsorBumperUrl ?? null,
         platinumBumperEnabled: input.platinumBumperEnabled ?? true,
-        freeMaxMidRolls: input.freeMaxMidRolls ?? 5,
-        goldMaxMidRolls: input.goldMaxMidRolls ?? 2,
+        freeMaxMidRolls: input.freeMaxMidRolls ?? 3,
+        goldMaxMidRolls: input.goldMaxMidRolls ?? 3,
         lBandDurationSeconds: input.lBandDurationSeconds ?? 12,
         autoBreakpointIntervalSec: input.autoBreakpointIntervalSec ?? 480,
+        tierAMinCpmCredits: input.tierAMinCpmCredits ?? 15,
+        tierABMinCpmCredits: input.tierABMinCpmCredits ?? 12,
+        tierBMinCpmCredits: input.tierBMinCpmCredits ?? 8,
+        tierCMinCpmCredits: input.tierCMinCpmCredits ?? 5,
+        goldSkipAfterSeconds: input.goldSkipAfterSeconds ?? 30,
+        platinumPreRollSkipAfterSeconds: input.platinumPreRollSkipAfterSeconds ?? 30,
+        postRollSkipAfterSeconds: input.postRollSkipAfterSeconds ?? 15,
+      },
+    });
+  }
+
+  // --- Content Deal Types (LICENSED vs REV_SHARE) ---
+  async listContentDeals() {
+    const [channels, videos] = await Promise.all([
+      this.prisma.channel.findMany({
+        select: {
+          id: true,
+          name: true,
+          slug: true,
+          dealType: true,
+          revenueSharePercent: true,
+          _count: { select: { videos: true } },
+        },
+        orderBy: { name: 'asc' },
+      }),
+      this.prisma.video.findMany({
+        select: {
+          id: true,
+          title: true,
+          slug: true,
+          type: true,
+          lane: true,
+          status: true,
+          dealType: true,
+          revenueSharePercent: true,
+          channel: { select: { id: true, name: true } },
+        },
+        orderBy: [{ createdAt: 'desc' }],
+        take: 60,
+      }),
+    ]);
+
+    return { channels, videos };
+  }
+
+  async updateChannelDeal(
+    channelId: string,
+    input: { dealType: ContentDealType; revenueSharePercent?: number; applyToVideos?: boolean },
+  ) {
+    const channel = await this.prisma.channel.findUnique({ where: { id: channelId } });
+    if (!channel) throw new NotFoundException('Channel not found');
+
+    const sharePct =
+      input.dealType === ContentDealType.LICENSED
+        ? 0
+        : (input.revenueSharePercent ?? channel.revenueSharePercent ?? 70);
+
+    const updated = await this.prisma.channel.update({
+      where: { id: channelId },
+      data: {
+        dealType: input.dealType,
+        revenueSharePercent: sharePct,
+      },
+    });
+
+    if (input.applyToVideos !== false) {
+      await this.prisma.video.updateMany({
+        where: { channelId },
+        data: {
+          dealType: input.dealType,
+          revenueSharePercent: sharePct,
+        },
+      });
+    }
+
+    return updated;
+  }
+
+  async updateVideoDeal(
+    videoId: string,
+    input: { dealType: ContentDealType; revenueSharePercent?: number },
+  ) {
+    const video = await this.prisma.video.findUnique({ where: { id: videoId } });
+    if (!video) throw new NotFoundException('Video not found');
+
+    const sharePct =
+      input.dealType === ContentDealType.LICENSED
+        ? 0
+        : (input.revenueSharePercent ?? video.revenueSharePercent ?? 70);
+
+    return this.prisma.video.update({
+      where: { id: videoId },
+      data: {
+        dealType: input.dealType,
+        revenueSharePercent: sharePct,
       },
     });
   }

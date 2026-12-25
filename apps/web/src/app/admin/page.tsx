@@ -52,6 +52,33 @@ interface GlobalAdConfig {
   freeMaxMidRolls: number;
   goldMaxMidRolls: number;
   lBandDurationSeconds: number;
+  tierAMinCpmCredits: number;
+  tierABMinCpmCredits: number;
+  tierBMinCpmCredits: number;
+  tierCMinCpmCredits: number;
+  goldSkipAfterSeconds: number;
+  platinumPreRollSkipAfterSeconds: number;
+  postRollSkipAfterSeconds: number;
+}
+
+interface ContentDealsResponse {
+  channels: Array<{
+    id: string;
+    name: string;
+    slug: string;
+    dealType: 'LICENSED' | 'REV_SHARE';
+    revenueSharePercent: number;
+    _count: { videos: number };
+  }>;
+  videos: Array<{
+    id: string;
+    title: string;
+    slug: string;
+    type: string;
+    dealType: 'LICENSED' | 'REV_SHARE';
+    revenueSharePercent: number;
+    channel?: { id: string; name: string };
+  }>;
 }
 
 export default function AdminDashboardPage() {
@@ -65,6 +92,7 @@ export default function AdminDashboardPage() {
   const [categories, setCategories] = useState<CategoryItem[]>([]);
   const [tags, setTags] = useState<TagItem[]>([]);
   const [adConfig, setAdConfig] = useState<GlobalAdConfig | null>(null);
+  const [deals, setDeals] = useState<ContentDealsResponse | null>(null);
 
   // Master-detail selections
   const [selectedFilmId, setSelectedFilmId] = useState<string>('');
@@ -92,16 +120,18 @@ export default function AdminDashboardPage() {
   const loadAll = useCallback(async () => {
     if (!user || user.role !== 'ADMIN') return;
     try {
-      const [q, cats, tgs, cfg] = await Promise.all([
+      const [q, cats, tgs, cfg, dl] = await Promise.all([
         apiFetch<ModerationQueue>('/admin/moderation/queue'),
         apiFetch<CategoryItem[]>('/admin/categories'),
         apiFetch<TagItem[]>('/admin/tags'),
         apiFetch<GlobalAdConfig>('/admin/ad-config'),
+        apiFetch<ContentDealsResponse>('/admin/deals').catch(() => null),
       ]);
       setQueue(q);
       setCategories(cats);
       setTags(tgs);
       setAdConfig(cfg);
+      setDeals(dl);
       if (q.pendingShortFilms.length > 0 && !selectedFilmId) {
         setSelectedFilmId(q.pendingShortFilms[0]!.id);
       }
@@ -252,9 +282,67 @@ export default function AdminDashboardPage() {
     try {
       await apiFetch('/admin/ad-config', {
         method: 'PUT',
-        body: JSON.stringify(adConfig),
+        body: JSON.stringify({
+          platinumBumperEnabled: adConfig.platinumBumperEnabled,
+          platinumSponsorBumperUrl: adConfig.platinumSponsorBumperUrl,
+          defaultFallbackVastUrl: adConfig.defaultFallbackVastUrl,
+          freeMaxMidRolls: Number(adConfig.freeMaxMidRolls),
+          goldMaxMidRolls: Number(adConfig.goldMaxMidRolls),
+          lBandDurationSeconds: Number(adConfig.lBandDurationSeconds),
+          tierAMinCpmCredits: Number(adConfig.tierAMinCpmCredits),
+          tierABMinCpmCredits: Number(adConfig.tierABMinCpmCredits),
+          tierBMinCpmCredits: Number(adConfig.tierBMinCpmCredits),
+          tierCMinCpmCredits: Number(adConfig.tierCMinCpmCredits),
+          goldSkipAfterSeconds: Number(adConfig.goldSkipAfterSeconds),
+          platinumPreRollSkipAfterSeconds: Number(adConfig.platinumPreRollSkipAfterSeconds),
+          postRollSkipAfterSeconds: Number(adConfig.postRollSkipAfterSeconds),
+        }),
       });
-      setNotice('Global ad controls updated.');
+      setNotice('Global ad rules, tier CPM floors & skip thresholds updated.');
+      await loadAll();
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+
+  const handleToggleChannelDeal = async (
+    channelId: string,
+    dealType: 'LICENSED' | 'REV_SHARE',
+    revenueSharePercent = 70,
+  ) => {
+    setError(null);
+    try {
+      await apiFetch(`/admin/channels/${channelId}/deal`, {
+        method: 'PATCH',
+        body: JSON.stringify({ dealType, revenueSharePercent, applyToVideos: true }),
+      });
+      setNotice(
+        `Updated channel deal to ${
+          dealType === 'LICENSED' ? 'LICENSED (100% Strym)' : `REV_SHARE (${revenueSharePercent}% Channel)`
+        } and synced all channel titles.`,
+      );
+      await loadAll();
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+
+  const handleToggleVideoDeal = async (
+    videoId: string,
+    dealType: 'LICENSED' | 'REV_SHARE',
+    revenueSharePercent = 70,
+  ) => {
+    setError(null);
+    try {
+      await apiFetch(`/admin/videos/${videoId}/deal`, {
+        method: 'PATCH',
+        body: JSON.stringify({ dealType, revenueSharePercent }),
+      });
+      setNotice(
+        `Updated title deal to ${
+          dealType === 'LICENSED' ? 'LICENSED (100% Strym)' : `REV_SHARE (${revenueSharePercent}% Channel)`
+        }.`,
+      );
       await loadAll();
     } catch (err) {
       setError((err as Error).message);
@@ -794,6 +882,143 @@ export default function AdminDashboardPage() {
                 </label>
               </div>
 
+              {/* Inventory Tier Minimum CPM Floors */}
+              <div className="space-y-2 pt-1">
+                <p className="text-xs font-semibold text-[#f9fafb]">
+                  Inventory Tier Minimum CPM Floors (Strym Credits per 1,000 impressions)
+                </p>
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  <div>
+                    <label className="mb-1 block text-[11px] text-[#a1a1aa]">Tier A (Pre-Roll)</label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={adConfig.tierAMinCpmCredits ?? 15}
+                      onChange={(e) =>
+                        setAdConfig({ ...adConfig, tierAMinCpmCredits: Number(e.target.value) })
+                      }
+                      className="w-full rounded-lg border border-[#2e2e32] bg-[#0f0f0f] px-3 py-1.5 font-mono text-xs text-[#f9fafb]"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] text-[#a1a1aa]">Tier AB (Mid #1)</label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={adConfig.tierABMinCpmCredits ?? 12}
+                      onChange={(e) =>
+                        setAdConfig({ ...adConfig, tierABMinCpmCredits: Number(e.target.value) })
+                      }
+                      className="w-full rounded-lg border border-[#2e2e32] bg-[#0f0f0f] px-3 py-1.5 font-mono text-xs text-[#f9fafb]"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] text-[#a1a1aa]">Tier B (Mid #2/#3 & L-Band)</label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={adConfig.tierBMinCpmCredits ?? 8}
+                      onChange={(e) =>
+                        setAdConfig({ ...adConfig, tierBMinCpmCredits: Number(e.target.value) })
+                      }
+                      className="w-full rounded-lg border border-[#2e2e32] bg-[#0f0f0f] px-3 py-1.5 font-mono text-xs text-[#f9fafb]"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] text-[#a1a1aa]">Tier C (Post-Roll)</label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={adConfig.tierCMinCpmCredits ?? 5}
+                      onChange={(e) =>
+                        setAdConfig({ ...adConfig, tierCMinCpmCredits: Number(e.target.value) })
+                      }
+                      className="w-full rounded-lg border border-[#2e2e32] bg-[#0f0f0f] px-3 py-1.5 font-mono text-xs text-[#f9fafb]"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Mid-Roll Caps & Skip Thresholds */}
+              <div className="space-y-2 pt-1">
+                <p className="text-xs font-semibold text-[#f9fafb]">
+                  Mid-Roll Caps &amp; Skip Thresholds (Seconds)
+                </p>
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+                  <div>
+                    <label className="mb-1 block text-[11px] text-[#a1a1aa]">Free Mid-Rolls</label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={10}
+                      value={adConfig.freeMaxMidRolls ?? 3}
+                      onChange={(e) =>
+                        setAdConfig({ ...adConfig, freeMaxMidRolls: Number(e.target.value) })
+                      }
+                      className="w-full rounded-lg border border-[#2e2e32] bg-[#0f0f0f] px-3 py-1.5 font-mono text-xs text-[#f9fafb]"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] text-[#a1a1aa]">Gold Mid-Rolls</label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={5}
+                      value={adConfig.goldMaxMidRolls ?? 3}
+                      onChange={(e) =>
+                        setAdConfig({ ...adConfig, goldMaxMidRolls: Number(e.target.value) })
+                      }
+                      className="w-full rounded-lg border border-[#2e2e32] bg-[#0f0f0f] px-3 py-1.5 font-mono text-xs text-[#f9fafb]"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] text-[#a1a1aa]">Gold Mid Skip (s)</label>
+                    <input
+                      type="number"
+                      min={5}
+                      max={120}
+                      value={adConfig.goldSkipAfterSeconds ?? 30}
+                      onChange={(e) =>
+                        setAdConfig({ ...adConfig, goldSkipAfterSeconds: Number(e.target.value) })
+                      }
+                      className="w-full rounded-lg border border-[#2e2e32] bg-[#0f0f0f] px-3 py-1.5 font-mono text-xs text-[#f9fafb]"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] text-[#a1a1aa]">Platinum Pre Skip (s)</label>
+                    <input
+                      type="number"
+                      min={5}
+                      max={120}
+                      value={adConfig.platinumPreRollSkipAfterSeconds ?? 30}
+                      onChange={(e) =>
+                        setAdConfig({
+                          ...adConfig,
+                          platinumPreRollSkipAfterSeconds: Number(e.target.value),
+                        })
+                      }
+                      className="w-full rounded-lg border border-[#2e2e32] bg-[#0f0f0f] px-3 py-1.5 font-mono text-xs text-[#f9fafb]"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] text-[#a1a1aa]">Post-Roll Skip (s)</label>
+                    <input
+                      type="number"
+                      min={5}
+                      max={60}
+                      value={adConfig.postRollSkipAfterSeconds ?? 15}
+                      onChange={(e) =>
+                        setAdConfig({
+                          ...adConfig,
+                          postRollSkipAfterSeconds: Number(e.target.value),
+                        })
+                      }
+                      className="w-full rounded-lg border border-[#2e2e32] bg-[#0f0f0f] px-3 py-1.5 font-mono text-xs text-[#f9fafb]"
+                    />
+                  </div>
+                </div>
+              </div>
+
               <div>
                 <label className="mb-1 block text-xs font-medium text-[#f9fafb]">
                   Default fallback VAST tag URL
@@ -817,6 +1042,120 @@ export default function AdminDashboardPage() {
                 </div>
               </div>
             </form>
+          )}
+
+          {/* Content Deal Types: LICENSED (100% Strym) vs REV_SHARE (Channel / Strym split) */}
+          {deals && (
+            <div className="space-y-4 rounded-xl border border-[#2e2e32] bg-[#18181b] p-5">
+              <div>
+                <h2 className="text-sm font-bold text-[#f9fafb]">
+                  Content Deal Types (Licensed vs Revenue-Share)
+                </h2>
+                <p className="text-xs text-[#a1a1aa]">
+                  <strong>LICENSED</strong>: Strym owns playback rights (100% ad revenue to Strym).{' '}
+                  <strong>REV_SHARE</strong>: Creator/channel partnership (default 70% Channel / 30%
+                  Strym).
+                </p>
+              </div>
+
+              {/* Channels */}
+              <div className="space-y-2">
+                <p className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#a1a1aa]">
+                  CHANNELS
+                </p>
+                <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+                  {deals.channels.map((ch) => (
+                    <div
+                      key={ch.id}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#2e2e32] bg-[#0f0f0f] px-4 py-3 text-xs"
+                    >
+                      <div>
+                        <p className="font-semibold text-[#f9fafb]">{ch.name}</p>
+                        <p className="text-[11px] text-[#a1a1aa]">
+                          {ch._count.videos} titles •{' '}
+                          {ch.dealType === 'LICENSED'
+                            ? '100% Strym (Licensed)'
+                            : `${ch.revenueSharePercent}% Channel / ${100 - ch.revenueSharePercent}% Strym`}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleChannelDeal(ch.id, 'LICENSED', 0)}
+                          className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                            ch.dealType === 'LICENSED'
+                              ? 'bg-[#e50914] text-white'
+                              : 'bg-[#27272a] text-[#a1a1aa] hover:text-white'
+                          }`}
+                        >
+                          Licensed
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleChannelDeal(ch.id, 'REV_SHARE', 70)}
+                          className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                            ch.dealType === 'REV_SHARE'
+                              ? 'bg-[#14b8a6] text-black'
+                              : 'bg-[#27272a] text-[#a1a1aa] hover:text-white'
+                          }`}
+                        >
+                          Rev-Share 70/30
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Per-Title Deal Overrides */}
+              <div className="space-y-2 pt-2">
+                <p className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#a1a1aa]">
+                  TITLE-LEVEL OVERRIDES
+                </p>
+                <div className="max-h-64 overflow-y-auto rounded-lg border border-[#2e2e32] bg-[#0f0f0f]">
+                  <table className="w-full text-left text-xs">
+                    <tbody className="divide-y divide-[#2e2e32]">
+                      {deals.videos.map((v) => (
+                        <tr key={v.id}>
+                          <td className="px-3.5 py-2.5 font-medium text-[#f9fafb]">
+                            {v.title}{' '}
+                            <span className="ml-1 text-[10px] text-[#71717a]">
+                              ({v.channel?.name})
+                            </span>
+                          </td>
+                          <td className="px-3.5 py-2.5 text-right">
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => void handleToggleVideoDeal(v.id, 'LICENSED', 0)}
+                                className={`rounded px-2 py-0.5 text-[10px] font-bold ${
+                                  v.dealType === 'LICENSED'
+                                    ? 'bg-[#e50914] text-white'
+                                    : 'bg-[#27272a] text-[#a1a1aa]'
+                                }`}
+                              >
+                                Licensed
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleToggleVideoDeal(v.id, 'REV_SHARE', 70)}
+                                className={`rounded px-2 py-0.5 text-[10px] font-bold ${
+                                  v.dealType === 'REV_SHARE'
+                                    ? 'bg-[#14b8a6] text-black'
+                                    : 'bg-[#27272a] text-[#a1a1aa]'
+                                }`}
+                              >
+                                Rev-Share (70%)
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
           )}
         </div>
       )}

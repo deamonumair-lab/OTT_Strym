@@ -17,6 +17,7 @@
     "db:studio": "pnpm --filter @ott/api db:studio",
     "seed:videos": "tsx scripts/seed-videos.ts",
     "seed:ads": "tsx scripts/seed-ads.ts",
+    "seed:campaigns": "tsx scripts/seed-campaigns-ratings.ts",
     "infra:up": "docker compose up -d",
     "infra:down": "docker compose down"
   },

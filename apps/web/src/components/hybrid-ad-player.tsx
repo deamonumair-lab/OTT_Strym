@@ -25,6 +25,7 @@ interface EventLogEntry {
   adType: string;
   source: string;
   deduplicated: boolean;
+  burnedPkr?: number;
 }
 
 function getSourceMimeType(url: string): string {
@@ -60,8 +61,6 @@ export function HybridAdPlayer({
   const [adRemainingSec, setAdRemainingSec] = useState<number>(
     manifest.ads.preRoll?.durationSeconds ?? 15,
   );
-  const [skipCountdown, setSkipCountdown] = useState<number>(5);
-
   const [activeLBand, setActiveLBand] = useState<ResolvedAdBreak | null>(null);
   const [lBandRemainingSec, setLBandRemainingSec] = useState<number>(0);
   const [offerModalOpen, setOfferModalOpen] = useState(false);
@@ -98,12 +97,17 @@ export function HybridAdPlayer({
       eventType: 'IMPRESSION' | 'COMPLETE' | 'SKIP' | 'CLICK',
     ) => {
       try {
-        const res = await apiFetch<{ recorded: boolean; deduplicated: boolean }>('/ads/events', {
+        const res = await apiFetch<{
+          recorded: boolean;
+          deduplicated: boolean;
+          burnedPkr?: number;
+        }>('/ads/events', {
           method: 'POST',
           body: JSON.stringify({
             videoId: manifest.videoId,
             slotId: adBreak.slotId || undefined,
             bidId: adBreak.bidId,
+            campaignId: adBreak.campaignId,
             creativeId: adBreak.creativeId,
             sessionId: sessionIdRef.current,
             eventType,
@@ -117,6 +121,7 @@ export function HybridAdPlayer({
             adType: adBreak.adType,
             source: adBreak.source,
             deduplicated: res.deduplicated,
+            burnedPkr: res.burnedPkr,
           },
           ...prev.slice(0, 29),
         ]);
@@ -161,7 +166,6 @@ export function HybridAdPlayer({
       setActiveLBand(null);
       setAdTotalSec(dur);
       setAdRemainingSec(dur);
-      setSkipCountdown(adBreak.source === 'SPONSOR_BUMPER' ? 3 : 5);
       void reportAdEvent(adBreak, 'IMPRESSION');
 
       if (!player) return;
@@ -311,7 +315,6 @@ export function HybridAdPlayer({
   useEffect(() => {
     if (!activeLinearAd) return;
     const timer = window.setInterval(() => {
-      setSkipCountdown((s) => (s > 0 ? s - 1 : 0));
       setAdRemainingSec((rem) => {
         if (rem <= 1) {
           window.clearInterval(timer);
@@ -344,33 +347,47 @@ export function HybridAdPlayer({
   const adElapsed = Math.max(0, adTotalSec - adRemainingSec);
   const adProgressPct = adTotalSec > 0 ? Math.min(100, (adElapsed / adTotalSec) * 100) : 0;
 
+  // Finalized Skip Matrix: skip button ONLY appears if skipAfterSeconds is set (e.g. 30s on GOLD Mid-Roll >30s, 30s on PLATINUM Pre-Roll >30s, 15s on Post-Roll >15s)
+  const skipAfterSeconds = activeLinearAd?.skipAfterSeconds ?? null;
+  const skipUnlocked = skipAfterSeconds !== null && adElapsed >= skipAfterSeconds;
+  const skipRemainingSec =
+    skipAfterSeconds !== null ? Math.max(0, skipAfterSeconds - adElapsed) : null;
+
   const fallbackLBand: ResolvedAdBreak = manifest.ads.lBands[0] || {
     slotId: null,
     adType: 'L_BAND_STATIC',
+    inventoryTier: 'TIER_B',
     timestampSeconds: currentTime,
-    source: 'LOCAL_BID',
+    skipAfterSeconds: null,
+    source: 'CAMPAIGN_AUCTION',
     title: 'Mehr Chai — A warmer pause.',
     clickThroughUrl: 'https://tapaltea.com',
     durationSeconds: 12,
   };
 
-  const sampleLinearAd: ResolvedAdBreak = manifest.ads.preRoll ||
-    manifest.ads.midRolls[0] || {
+  const sampleLinearAd: ResolvedAdBreak = manifest.ads.midRolls[0] ||
+    manifest.ads.preRoll || {
       slotId: null,
-      adType: 'PRE_ROLL',
+      adType: 'MID_ROLL',
+      inventoryTier: 'TIER_AB',
       timestampSeconds: 0,
-      source: 'LOCAL_BID',
-      title: 'Mehr Chai — A warmer pause.',
+      skipAfterSeconds: manifest.viewerTier === 'GOLD' ? 30 : null,
+      source: 'CAMPAIGN_AUCTION',
+      title: 'Sponsored Commercial',
       mediaUrl: manifest.hlsManifestUrl,
-      durationSeconds: 15,
+      durationSeconds: 37,
     };
 
-  const sourceLabel = (src: ResolvedAdBreak['source']) =>
-    src === 'LOCAL_BID'
-      ? 'Local Sponsor'
-      : src === 'SPONSOR_BUMPER'
-        ? 'Platinum Bumper'
-        : 'VAST Fallback';
+  const sourceLabel = (ad: ResolvedAdBreak) => {
+    if (ad.source === 'CAMPAIGN_AUCTION') {
+      return ad.advertiserName
+        ? `${ad.advertiserName}${ad.cpmCredits ? ` • ${ad.cpmCredits} Cr CPM` : ''}`
+        : 'Campaign Auction';
+    }
+    if (ad.source === 'LOCAL_BID') return 'Local Sponsor';
+    if (ad.source === 'SPONSOR_BUMPER') return 'Platinum Bumper';
+    return 'VAST Fallback';
+  };
 
   return (
     <div className="space-y-5">
@@ -461,8 +478,13 @@ export function HybridAdPlayer({
                     Ad · 0:{String(adRemainingSec).padStart(2, '0')}
                   </span>
                   <span className="rounded-full bg-black/75 px-3 py-1 text-[11px] font-medium text-[#f9fafb] ring-1 ring-white/10 backdrop-blur">
-                    {sourceLabel(activeLinearAd.source)}
+                    {sourceLabel(activeLinearAd)}
                   </span>
+                  {activeLinearAd.inventoryTier && (
+                    <span className="hidden rounded-full bg-[#e50914]/25 px-2.5 py-1 font-mono text-[10px] font-bold uppercase text-[#fca5a5] sm:inline-block">
+                      {activeLinearAd.inventoryTier.replace('_', ' ')}
+                    </span>
+                  )}
                   <span className="hidden rounded-full bg-black/65 px-2.5 py-1 font-mono text-[10px] uppercase text-[#a1a1aa] sm:inline-block">
                     {activeLinearAd.adType.replace('_', '-')}
                   </span>
@@ -503,15 +525,25 @@ export function HybridAdPlayer({
                     {activeLinearAd.title || 'Sponsored Advertisement'}
                   </p>
 
-                  <button
-                    type="button"
-                    disabled={skipCountdown > 0}
-                    onClick={() => finishLinearAd('SKIP')}
-                    className="pointer-events-auto inline-flex items-center gap-1 rounded-lg border border-white/20 bg-black/85 px-4 py-2 text-xs font-semibold text-white backdrop-blur transition hover:border-[#e50914] hover:bg-[#e50914] disabled:cursor-not-allowed disabled:opacity-80"
-                  >
-                    {skipCountdown > 0 ? `Skip Ad in ${skipCountdown}s` : 'Skip Ad'}
-                    <ChevronRight className="h-3.5 w-3.5" />
-                  </button>
+                  {/* Skip button ONLY renders when skipAfterSeconds is reached; NO skip button if non-skippable or ad <= 30s */}
+                  {skipAfterSeconds === null ? (
+                    <span className="rounded-lg border border-white/10 bg-black/75 px-3 py-1.5 font-mono text-[11px] text-[#a1a1aa] backdrop-blur">
+                      Non-skippable ({manifest.viewerTier})
+                    </span>
+                  ) : skipUnlocked ? (
+                    <button
+                      type="button"
+                      onClick={() => finishLinearAd('SKIP')}
+                      className="pointer-events-auto inline-flex items-center gap-1 rounded-lg border border-white/25 bg-black/90 px-4 py-2 text-xs font-semibold text-white shadow-lg backdrop-blur transition hover:border-[#e50914] hover:bg-[#e50914]"
+                    >
+                      Skip Ad
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </button>
+                  ) : (
+                    <span className="rounded-lg border border-white/15 bg-black/75 px-3.5 py-1.5 font-mono text-[11px] text-[#d4d4d8] backdrop-blur">
+                      Skip unlocks in {skipRemainingSec}s
+                    </span>
+                  )}
                 </div>
 
                 {/* Warm Amber Ad Progress Bar */}
@@ -667,11 +699,13 @@ export function HybridAdPlayer({
                   <p className="mt-0.5 font-mono font-bold text-[#f9fafb]">{manifest.viewerTier}</p>
                 </div>
                 <div>
-                  <p className="text-[10px] text-[#a1a1aa]">Winning Local Bidder</p>
+                  <p className="text-[10px] text-[#a1a1aa]">Winning Auction Leader</p>
                   <p className="mt-0.5 truncate font-semibold text-[#22c55e]">
-                    {manifest.ads.preRoll?.source === 'LOCAL_BID'
-                      ? manifest.ads.preRoll.title
-                      : 'VAST Fallback / None'}
+                    {manifest.ads.preRoll?.source === 'CAMPAIGN_AUCTION'
+                      ? `${manifest.ads.preRoll.advertiserName || manifest.ads.preRoll.title} (${manifest.ads.preRoll.cpmCredits ?? 0} Cr CPM)`
+                      : manifest.ads.preRoll?.source === 'LOCAL_BID'
+                        ? manifest.ads.preRoll.title
+                        : 'VAST Fallback / None'}
                   </p>
                 </div>
                 <div>
@@ -684,10 +718,14 @@ export function HybridAdPlayer({
 
               {/* Active Breakpoint Pills */}
               <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                <span className="text-[#a1a1aa]">Active breakpoints:</span>
+                <span className="text-[#a1a1aa]">Active schedule:</span>
                 {manifest.ads.preRoll && (
                   <span className="rounded bg-[#27272a] px-2 py-0.5 font-mono text-[#f9fafb]">
-                    00:00 Pre-Roll ({manifest.ads.preRoll.source})
+                    00:00 Pre-Roll [{manifest.ads.preRoll.inventoryTier || 'TIER_A'}] (
+                    {manifest.ads.preRoll.skipAfterSeconds
+                      ? `Skip @${manifest.ads.preRoll.skipAfterSeconds}s`
+                      : 'No Skip'}
+                    )
                   </span>
                 )}
                 {manifest.ads.lBands.map((lb, i) => (
@@ -695,7 +733,7 @@ export function HybridAdPlayer({
                     key={`lb-${i}`}
                     className="rounded bg-[#f59e0b]/20 px-2 py-0.5 font-mono text-[#f59e0b]"
                   >
-                    {formatMmSs(lb.timestampSeconds || 0)} L-Band ({lb.source})
+                    {formatMmSs(lb.timestampSeconds || 0)} L-Band [{lb.inventoryTier || 'TIER_B'}]
                   </span>
                 ))}
                 {manifest.ads.midRolls.map((mr, i) => (
@@ -703,12 +741,18 @@ export function HybridAdPlayer({
                     key={`mr-${i}`}
                     className="rounded bg-[#e50914]/20 px-2 py-0.5 font-mono text-[#f9fafb]"
                   >
-                    {formatMmSs(mr.timestampSeconds || 0)} Mid-Roll ({mr.source})
+                    {formatMmSs(mr.timestampSeconds || 0)} Mid #{i + 1} [
+                    {mr.inventoryTier || 'TIER_B'}] (
+                    {mr.skipAfterSeconds ? `Skip @${mr.skipAfterSeconds}s` : 'No Skip'})
                   </span>
                 ))}
                 {manifest.ads.postRoll && (
                   <span className="rounded bg-[#27272a] px-2 py-0.5 font-mono text-[#a1a1aa]">
-                    End Post-Roll ({manifest.ads.postRoll.source})
+                    End Post-Roll [TIER_C] (
+                    {manifest.ads.postRoll.skipAfterSeconds
+                      ? `Skip @${manifest.ads.postRoll.skipAfterSeconds}s`
+                      : 'No Skip'}
+                    )
                   </span>
                 )}
               </div>
@@ -725,6 +769,7 @@ export function HybridAdPlayer({
                       <span>
                         [{ev.time}] <strong className="text-[#f59e0b]">{ev.eventType}</strong>{' '}
                         {ev.adType} ({ev.source})
+                        {ev.burnedPkr ? ` • burned Rs ${ev.burnedPkr}` : ''}
                       </span>
                       <span className={ev.deduplicated ? 'text-[#a1a1aa]' : 'text-[#22c55e]'}>
                         {ev.deduplicated ? 'DEDUPED' : '200 OK'}

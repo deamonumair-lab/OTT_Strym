@@ -100,6 +100,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         : 'text-[#a1a1aa] hover:bg-[#18181b] hover:text-[#f9fafb]'
     }`;
 
+  // Dedicated full-width shell for the Advertiser Portal (no viewer sidebar or viewer header)
+  if (pathname.startsWith('/advertiser')) {
+    return <div className="min-h-screen bg-[#0f0f0f] text-[#f9fafb]">{children}</div>;
+  }
+
   return (
     <div className="flex min-h-screen flex-col bg-[#0f0f0f] text-[#f9fafb]">
       {/* 64px Global Top Header */}

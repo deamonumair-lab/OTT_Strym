@@ -87,3 +87,33 @@ export enum AdEventType {
   SKIP = 'SKIP',
   CLICK = 'CLICK',
 }
+
+export enum AdInventoryTier {
+  TIER_A = 'TIER_A',
+  TIER_AB = 'TIER_AB',
+  TIER_B = 'TIER_B',
+  TIER_C = 'TIER_C',
+}
+
+export enum ContentDealType {
+  LICENSED = 'LICENSED',
+  REV_SHARE = 'REV_SHARE',
+}
+
+export enum CampaignScope {
+  PLATFORM = 'PLATFORM',
+  CATEGORY = 'CATEGORY',
+  SERIES = 'SERIES',
+}
+
+export enum CampaignStatus {
+  ACTIVE = 'ACTIVE',
+  PAUSED = 'PAUSED',
+  COMPLETED = 'COMPLETED',
+}
+
+export enum RatingType {
+  THUMBS_DOWN = 'THUMBS_DOWN',
+  THUMBS_UP = 'THUMBS_UP',
+  DOUBLE_THUMBS_UP = 'DOUBLE_THUMBS_UP',
+}
