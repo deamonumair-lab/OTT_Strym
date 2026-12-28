@@ -71,6 +71,8 @@ export function HybridAdPlayer({
   const [currentTime, setCurrentTime] = useState(0);
   const [autoplayMuted, setAutoplayMuted] = useState(false);
   const [watermarkPosIdx, setWatermarkPosIdx] = useState(0);
+  const [playbackError, setPlaybackError] = useState<string | null>(null);
+  const errorRetriedRef = useRef<boolean>(false);
 
   // Periodically shift forensic session watermark across safe zones every 25s (anti-screen-record leak tracing)
   useEffect(() => {
@@ -153,28 +155,62 @@ export function HybridAdPlayer({
     [manifest.videoId],
   );
 
+  const fetchFreshStreamUrl = useCallback(
+    async (creativeId?: string): Promise<string | null> => {
+      try {
+        const res = await apiFetch<{ hlsManifestUrl: string }>(
+          `/playback/${manifest.videoId}/refresh-stream`,
+          {
+            method: 'POST',
+            body: JSON.stringify(creativeId ? { creativeId } : {}),
+          },
+        );
+        return res.hlsManifestUrl || null;
+      } catch {
+        return null;
+      }
+    },
+    [manifest.videoId],
+  );
+
   const loadMainContent = useCallback(
-    (startAtSeconds = 0) => {
+    (startAtSeconds = 0, useFreshToken = false) => {
       const player = playerRef.current;
       setPhase('MAIN');
       phaseRef.current = 'MAIN';
       setActiveLinearAd(null);
+      setPlaybackError(null);
+      errorRetriedRef.current = false;
 
       if (!player) return;
       player.controls(true);
-      player.src({
-        src: manifest.hlsManifestUrl,
-        type: getSourceMimeType(manifest.hlsManifestUrl),
-      });
-      player.one('loadedmetadata', () => {
-        if (startAtSeconds > 0) {
-          player.currentTime(startAtSeconds);
-        }
-        attemptAutoplay(player);
-      });
-      attemptAutoplay(player);
+
+      const applySrc = (url: string) => {
+        if (!playerRef.current || playerRef.current.isDisposed()) return;
+        playerRef.current.src({
+          src: url,
+          type: getSourceMimeType(url),
+        });
+        playerRef.current.one('loadedmetadata', () => {
+          if (playerRef.current && !playerRef.current.isDisposed() && startAtSeconds > 0) {
+            playerRef.current.currentTime(startAtSeconds);
+          }
+          if (playerRef.current && !playerRef.current.isDisposed()) {
+            attemptAutoplay(playerRef.current);
+          }
+        });
+        attemptAutoplay(playerRef.current);
+      };
+
+      if (useFreshToken) {
+        void fetchFreshStreamUrl().then((fresh) => {
+          applySrc(fresh || manifest.hlsManifestUrl);
+        });
+      } else {
+        applySrc(manifest.hlsManifestUrl);
+      }
     },
-    [manifest.hlsManifestUrl, attemptAutoplay],
+    [manifest.hlsManifestUrl, attemptAutoplay, fetchFreshStreamUrl],
   );
 
   const startLinearAd = useCallback(
@@ -187,6 +223,8 @@ export function HybridAdPlayer({
       setActiveLBand(null);
       setAdTotalSec(dur);
       setAdRemainingSec(dur);
+      setPlaybackError(null);
+      errorRetriedRef.current = false;
       // MRC Viewability: IMPRESSION fires after >= 2s of visible playback (handled in effect below)
 
       if (!player) return;
@@ -198,14 +236,30 @@ export function HybridAdPlayer({
       }
 
       player.controls(false);
-      player.src({
-        src: adBreak.mediaUrl,
-        type: getSourceMimeType(adBreak.mediaUrl),
-      });
-      player.one('loadedmetadata', () => attemptAutoplay(player));
-      attemptAutoplay(player);
+      const applyAdSrc = (url: string) => {
+        if (!playerRef.current || playerRef.current.isDisposed()) return;
+        playerRef.current.src({
+          src: url,
+          type: getSourceMimeType(url),
+        });
+        playerRef.current.one('loadedmetadata', () => {
+          if (playerRef.current && !playerRef.current.isDisposed()) {
+            attemptAutoplay(playerRef.current);
+          }
+        });
+        attemptAutoplay(playerRef.current);
+      };
+
+      // Refresh signed ad URL just-in-time on MID_ROLL / POST_ROLL transitions
+      if (nextPhase !== 'PRE_ROLL' && adBreak.creativeId) {
+        void fetchFreshStreamUrl(adBreak.creativeId).then((fresh) => {
+          applyAdSrc(fresh || adBreak.mediaUrl!);
+        });
+      } else {
+        applyAdSrc(adBreak.mediaUrl);
+      }
     },
-    [reportAdEvent, attemptAutoplay],
+    [attemptAutoplay, fetchFreshStreamUrl],
   );
 
   const finishLinearAd = useCallback(
@@ -217,9 +271,9 @@ export function HybridAdPlayer({
       }
 
       if (currentPhase === 'PRE_ROLL') {
-        loadMainContent(0);
+        loadMainContent(0, true);
       } else if (currentPhase === 'MID_ROLL') {
-        loadMainContent(resumeTimeRef.current);
+        loadMainContent(resumeTimeRef.current, true);
       } else if (currentPhase === 'POST_ROLL') {
         setPhase('ENDED');
         phaseRef.current = 'ENDED';
@@ -355,13 +409,38 @@ export function HybridAdPlayer({
       }
     };
 
+    const onError = () => {
+      const err = player.error();
+      if (!err) return;
+      if (!errorRetriedRef.current) {
+        errorRetriedRef.current = true;
+        if (phaseRef.current === 'MAIN') {
+          void fetchFreshStreamUrl().then((fresh) => {
+            if (fresh && playerRef.current && !playerRef.current.isDisposed()) {
+              playerRef.current.src({ src: fresh, type: getSourceMimeType(fresh) });
+              attemptAutoplay(playerRef.current);
+            } else {
+              setPlaybackError('Stream session expired or interrupted. Click Retry to resume.');
+            }
+          });
+          return;
+        }
+        // Ad stream failed — skip gracefully into main content so viewer is never stuck!
+        finishLinearAd('COMPLETE');
+        return;
+      }
+      setPlaybackError(err.message || 'Unable to load video stream. Click Retry to try again.');
+    };
+
     player.on('timeupdate', onTimeUpdate);
     player.on('ended', onEnded);
+    player.on('error', onError);
     return () => {
       player.off('timeupdate', onTimeUpdate);
       player.off('ended', onEnded);
+      player.off('error', onError);
     };
-  }, [manifest, finishLinearAd, startLinearAd, triggerLBand]);
+  }, [manifest, finishLinearAd, startLinearAd, triggerLBand, fetchFreshStreamUrl, attemptAutoplay]);
 
   // Wall-clock countdown ONLY for VAST_FALLBACK (real HLS ads sync directly from Video.js timeupdate & ended)
   useEffect(() => {
@@ -549,6 +628,22 @@ export function HybridAdPlayer({
               <VolumeX className="h-3.5 w-3.5" />
               Click to Unmute
             </button>
+          )}
+
+          {playbackError && (
+            <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/85 p-6 text-center backdrop-blur-sm">
+              <div className="max-w-sm space-y-3 rounded-2xl border border-[#e50914]/40 bg-[#18181b] p-5">
+                <p className="text-sm font-bold text-[#f9fafb]">Playback Interrupted</p>
+                <p className="text-xs text-[#a1a1aa]">{playbackError}</p>
+                <button
+                  type="button"
+                  onClick={() => loadMainContent(currentTime || resumeTimeRef.current, true)}
+                  className="rounded-lg bg-[#e50914] px-4 py-2 text-xs font-semibold text-white hover:bg-[#f6121d]"
+                >
+                  Retry Playback
+                </button>
+              </div>
+            </div>
           )}
 
           {/* BEFORE / IN-BETWEEN / AFTER VIDEO AD HUD (Figma 2:44) */}

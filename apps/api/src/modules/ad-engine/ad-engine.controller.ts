@@ -288,10 +288,39 @@ export class AdEngineController {
   }
 }
 
+const RefreshStreamBodySchema = z.object({
+  creativeId: z.string().min(1).optional(),
+});
+
 @ApiTags('Playback Manifest (Tier-Based Hybrid Ad Schedule)')
 @Controller('playback')
 export class PlaybackController {
   constructor(private readonly adEngine: AdEngineService) {}
+
+  @Post(':videoId/refresh-stream')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(OptionalJwtAuthGuard)
+  @ApiOperation({
+    summary: 'Issue a fresh short-lived signed HLS manifest URL on ad/content transitions (prevents 401 expiry after long pre-rolls or mid-rolls)',
+  })
+  refreshStream(
+    @Param('videoId') videoId: string,
+    @Body(new ZodValidationPipe(RefreshStreamBodySchema)) body: z.infer<typeof RefreshStreamBodySchema>,
+    @Req() req: Request,
+    @CurrentUser() user?: AuthUser,
+  ) {
+    const forwarded = req.headers['x-forwarded-for'];
+    const rawIp =
+      (Array.isArray(forwarded) ? forwarded[0] : forwarded) ||
+      req.ip ||
+      req.socket?.remoteAddress ||
+      'unknown';
+    return this.adEngine.refreshSignedStreamUrl(videoId, body.creativeId, {
+      ip: rawIp,
+      userAgent: String(req.headers['user-agent'] || ''),
+      userId: user?.id,
+    });
+  }
 
   @Get(':videoId/manifest')
   @UseGuards(OptionalJwtAuthGuard)

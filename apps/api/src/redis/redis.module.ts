@@ -72,9 +72,12 @@ export class RedisService implements OnModuleDestroy {
     }
   }
 
+  private sessionOrderSeq = 0;
+
   /**
-   * Tracks active session IDs in a Redis sorted set and returns any oldest IDs
-   * that exceeded maxConcurrent so callers can immediately revoke them.
+   * Tracks active session IDs in a Redis sorted set ordered strictly by creation time
+   * (millisecond timestamp + monotonic sequence to avoid same-second lexicographic tie-breaking
+   * that could accidentally evict a brand-new session) and returns evicted oldest session IDs.
    */
   async trackConcurrentSessions(
     key: string,
@@ -83,9 +86,10 @@ export class RedisService implements OnModuleDestroy {
     maxConcurrent: number,
   ): Promise<string[]> {
     try {
-      const nowSec = Math.floor(Date.now() / 1000);
-      await this.client.zremrangebyscore(key, '-inf', nowSec - activeWindowSeconds);
-      await this.client.zadd(key, nowSec, sessionId);
+      const nowScore = Date.now() * 1000 + (this.sessionOrderSeq++ % 1000);
+      const cutoffScore = (Date.now() - activeWindowSeconds * 1000) * 1000;
+      await this.client.zremrangebyscore(key, '-inf', cutoffScore);
+      await this.client.zadd(key, nowScore, sessionId);
       await this.client.expire(key, activeWindowSeconds + 60);
 
       const all = await this.client.zrange(key, 0, -1);

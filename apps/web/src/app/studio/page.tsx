@@ -809,45 +809,14 @@ export default function ChannelPortalPage() {
           </nav>
         )}
 
-        {/* Right: Role Badge + Dev Studio Switcher + Viewer Link + Profile */}
-        <div className="flex items-center gap-2.5">
+        {/* Right: Channel-only Controls (Role Badge + Profile) */}
+        <div className="flex shrink-0 items-center gap-2.5">
           {myRole && (
-            <span className="hidden items-center gap-1 rounded-md border border-[#2e2e32] bg-[#18181b] px-2.5 py-1 font-mono text-[10px] font-bold uppercase text-[#14b8a6] sm:inline-flex">
+            <span className="hidden items-center gap-1 whitespace-nowrap rounded-md border border-[#2e2e32] bg-[#18181b] px-2.5 py-1 font-mono text-[10px] font-bold uppercase text-[#14b8a6] sm:inline-flex">
               <Shield className="h-3 w-3" />
               {myRole}
             </span>
           )}
-
-          {process.env.NODE_ENV !== 'production' && (
-            <div className="hidden items-center gap-1 rounded-lg border border-[#2e2e32] bg-[#18181b] p-1 xl:flex">
-              {STUDIO_DEV_PRESETS.map((p) => {
-                const active = user?.email === p.email;
-                return (
-                  <button
-                    key={p.email}
-                    type="button"
-                    disabled={switchingAccount}
-                    onClick={() => void handleSwitchPreset(p.email)}
-                    className={`rounded px-2 py-1 text-[10px] font-semibold transition ${
-                      active
-                        ? 'bg-[#e50914] text-white'
-                        : 'text-[#a1a1aa] hover:bg-[#27272a] hover:text-white'
-                    }`}
-                  >
-                    {p.label}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          <Link
-            href="/"
-            className="hidden items-center gap-1 rounded-lg border border-[#2e2e32] bg-[#18181b] px-2.5 py-1.5 text-[11px] font-medium text-[#a1a1aa] transition hover:bg-[#27272a] hover:text-white sm:inline-flex"
-          >
-            <Tv className="h-3.5 w-3.5" />
-            Viewer
-          </Link>
 
           {user ? (
             <div className="flex items-center gap-2 pl-1">
@@ -869,7 +838,7 @@ export default function ChannelPortalPage() {
           ) : (
             <Link
               href="/login"
-              className="rounded-lg bg-[#e50914] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#f6121d]"
+              className="whitespace-nowrap rounded-lg bg-[#e50914] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#f6121d]"
             >
               Sign In
             </Link>

@@ -58,8 +58,8 @@ export class StreamSecurityService {
   private readonly secret: string;
   private readonly apiPublicBaseUrl: string;
   private readonly allowedOrigins: string[];
-  private readonly manifestTtlSeconds = 120; // Strict 2-minute TTL on manifest URLs
-  private readonly sessionIdleTtlSeconds = 300; // Sliding 5-minute active session window
+  private readonly manifestTtlSeconds = 120; // Default 2-minute cold-start TTL on manifest URLs
+  private readonly sessionIdleTtlSeconds = 600; // Sliding 10-minute active session window (covers long pre-rolls & pauses)
   private readonly maxSegmentsPer10Sec = 12; // Human playback fetches ~2-6 segs/10s; rippers burst >12
   private readonly maxConcurrentMainStreams = 2; // Max 2 simultaneous streams per account
   private readonly adTokenTtlSeconds = 3600; // 1h token validity covering full 45m episodes
@@ -220,11 +220,13 @@ export class StreamSecurityService {
     videoId: string;
     client: StreamClientContext;
     durationSeconds?: number;
+    ttlSeconds?: number;
   }): Promise<{ signedUrl: string; sessionId: string; evictedSessions: number }> {
     const cleanPrefix = params.hlsPrefix.replace(/^\/+|\/+$/g, '');
     const sid = randomBytes(10).toString('hex');
     const nowSec = Math.floor(Date.now() / 1000);
     const uid = params.client.userId || 'anon';
+    const effectiveTtl = Math.max(this.manifestTtlSeconds, Math.min(3600, params.ttlSeconds ?? this.manifestTtlSeconds));
 
     const payload: StreamTokenPayload = {
       sid,
@@ -233,7 +235,7 @@ export class StreamSecurityService {
       uid,
       ip: this.hashFingerprint(this.normalizeIp(params.client.ip)),
       ua: this.hashFingerprint(params.client.userAgent || ''),
-      exp: nowSec + this.manifestTtlSeconds,
+      exp: nowSec + effectiveTtl,
     };
 
     // Register active stream session in Redis (sliding idle TTL; revocable on abuse)

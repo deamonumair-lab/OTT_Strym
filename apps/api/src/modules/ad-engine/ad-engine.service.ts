@@ -1462,6 +1462,7 @@ export class AdEngineService {
     videoId: string,
     client?: StreamClientContext,
     durationSeconds?: number,
+    ttlSeconds?: number,
   ): Promise<{ signedUrl: string; sessionId: string | null }> {
     if (!rawUrl) return { signedUrl: '', sessionId: null };
     if (!client) return { signedUrl: rawUrl, sessionId: null };
@@ -1475,14 +1476,58 @@ export class AdEngineService {
       videoId,
       client,
       durationSeconds,
+      ttlSeconds,
     });
     return { signedUrl, sessionId };
+  }
+
+  async refreshSignedStreamUrl(
+    videoId: string,
+    creativeId: string | undefined,
+    client: StreamClientContext,
+  ): Promise<{ hlsManifestUrl: string; expiresInSeconds: number }> {
+    if (creativeId) {
+      const creative = await this.prisma.adCreative.findUnique({
+        where: { id: creativeId },
+        select: { id: true, mediaUrl: true, durationSeconds: true, isApproved: true },
+      });
+      if (!creative || !creative.isApproved) {
+        throw new NotFoundException('Ad creative not found');
+      }
+      const ttlSeconds = Math.max(180, (creative.durationSeconds ?? 30) + 120);
+      const { signedUrl } = await this.signPrivateHlsUrl(
+        creative.mediaUrl,
+        `ad:${creative.id}`,
+        client,
+        creative.durationSeconds,
+        ttlSeconds,
+      );
+      return { hlsManifestUrl: signedUrl, expiresInSeconds: ttlSeconds };
+    }
+
+    const video = await this.prisma.video.findFirst({
+      where: { OR: [{ id: videoId }, { slug: videoId }] },
+      select: { id: true, hlsManifestUrl: true, durationSeconds: true },
+    });
+    if (!video || !video.hlsManifestUrl) {
+      throw new NotFoundException('Video stream not found');
+    }
+    const ttlSeconds = 300;
+    const { signedUrl } = await this.signPrivateHlsUrl(
+      video.hlsManifestUrl,
+      video.id,
+      client,
+      video.durationSeconds,
+      ttlSeconds,
+    );
+    return { hlsManifestUrl: signedUrl, expiresInSeconds: ttlSeconds };
   }
 
   private async signAdBreakIfPrivateHls(
     adBreak: ResolvedAdBreak | null,
     videoId: string,
     client?: StreamClientContext,
+    ttlSeconds = 300,
   ): Promise<ResolvedAdBreak | null> {
     if (!adBreak) return null;
 
@@ -1493,6 +1538,7 @@ export class AdEngineService {
         `ad:${adBreak.creativeId || adBreak.campaignId || 'ad'}`,
         client,
         adBreak.durationSeconds ?? 60,
+        ttlSeconds,
       );
       mediaUrl = signedUrl;
     }
@@ -1531,11 +1577,14 @@ export class AdEngineService {
       throw new BadRequestException('Video HLS stream is not ready yet');
     }
 
+    // Sign main manifest with enough TTL to safely survive any preceding non-skippable Pre-Roll ad
+    const mainColdStartTtl = 480; // 8m cold-start buffer (player also refreshes just-in-time on transitions)
     const { signedUrl: signedMainHlsUrl, sessionId: mainSessionId } = await this.signPrivateHlsUrl(
       video.hlsManifestUrl,
       video.id,
       client,
       video.durationSeconds,
+      mainColdStartTtl,
     );
     const watermark = this.streamSecurity.buildForensicWatermark(
       client?.userId,
@@ -1616,8 +1665,9 @@ export class AdEngineService {
         ),
       ]);
 
+      const preTtl = Math.max(300, (preRoll?.durationSeconds ?? 60) + 180);
       const [signedPre, signedLBands] = await Promise.all([
-        this.signAdBreakIfPrivateHls(preRoll, video.id, client),
+        this.signAdBreakIfPrivateHls(preRoll, video.id, client, preTtl),
         Promise.all(lBands.map((lb) => this.signAdBreakIfPrivateHls(lb, video.id, client))),
       ]);
 
@@ -1686,10 +1736,20 @@ export class AdEngineService {
       ),
     ]);
 
+    const preTtl = Math.max(300, (preRoll?.durationSeconds ?? 60) + 180);
     const [signedPre, signedPost, signedMids, signedLBands] = await Promise.all([
-      this.signAdBreakIfPrivateHls(preRoll, video.id, client),
-      this.signAdBreakIfPrivateHls(postRoll, video.id, client),
-      Promise.all(midRolls.map((m) => this.signAdBreakIfPrivateHls(m, video.id, client))),
+      this.signAdBreakIfPrivateHls(preRoll, video.id, client, preTtl),
+      this.signAdBreakIfPrivateHls(postRoll, video.id, client, Math.max(600, (video.durationSeconds || 0) + 300)),
+      Promise.all(
+        midRolls.map((m) =>
+          this.signAdBreakIfPrivateHls(
+            m,
+            video.id,
+            client,
+            Math.max(300, (m.timestampSeconds ?? 0) + (m.durationSeconds ?? 60) + 300),
+          ),
+        ),
+      ),
       Promise.all(lBands.map((lb) => this.signAdBreakIfPrivateHls(lb, video.id, client))),
     ]);
 

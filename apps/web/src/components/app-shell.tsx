@@ -4,50 +4,30 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import {
-  Clapperboard,
   Film,
   Home,
   LayoutGrid,
   LogOut,
-  Megaphone,
   Menu,
   Play,
   Search,
-  ShieldCheck,
   Tv,
   Video,
 } from 'lucide-react';
+import { DevRoleSwitcher } from '@/components/dev-role-switcher';
 import { useAuth } from '@/context/auth-context';
 import { apiFetch, VideoCardData } from '@/lib/api';
 import { DEMO_ART, getDemoStill } from '@/lib/demo-art';
 
-const TIER_SWITCH_PRESETS = [
-  { label: 'FREE', email: 'free@pakott.pk' },
-  { label: 'GOLD', email: 'gold@pakott.pk' },
-  { label: 'PLATINUM', email: 'platinum@pakott.pk' },
-] as const;
-
-const ROLE_SWITCH_PRESETS = [
-  { label: 'ARY', email: 'owner@arydigital.pk' },
-  { label: 'Hum TV', email: 'owner@humtv.pk' },
-  { label: 'GEO', email: 'owner@geo.pk' },
-  { label: 'Indie', email: 'owner@indusindie.pk' },
-  { label: 'Adv: Jazz', email: 'ads@jazz.pk' },
-  { label: 'Adv: Tapal', email: 'ads@tapal.pk' },
-  { label: 'Adv: Shan', email: 'ads@shanfoods.pk' },
-  { label: 'Admin', email: 'admin@pakott.pk' },
-] as const;
-
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { user, logout, devSwitch } = useAuth();
+  const { user, logout } = useAuth();
 
   const [railOpen, setRailOpen] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [searchPreview, setSearchPreview] = useState<VideoCardData[]>([]);
   const [searchFocused, setSearchFocused] = useState(false);
-  const [switching, setSwitching] = useState<string | null>(null);
   const [browseTypeParam, setBrowseTypeParam] = useState<string | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -91,17 +71,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     router.push(q ? `/browse?q=${encodeURIComponent(q)}` : '/browse');
   };
 
-  const handleDevSwitch = async (email: string) => {
-    setSwitching(email);
-    try {
-      await devSwitch({ email });
-    } catch {
-      // ignore
-    } finally {
-      setSwitching(null);
-    }
-  };
-
   const navItemClass = (active: boolean) =>
     `flex items-center gap-3 rounded-lg px-3 py-2.5 text-[13px] font-medium transition ${
       active
@@ -111,7 +80,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   // Dedicated full-width shells for the Advertiser Portal & Channel Portal (no viewer sidebar or viewer header)
   if (pathname.startsWith('/advertiser') || pathname.startsWith('/studio')) {
-    return <div className="min-h-screen bg-[#0f0f0f] text-[#f9fafb]">{children}</div>;
+    return (
+      <div className="min-h-screen bg-[#0f0f0f] text-[#f9fafb]">
+        {children}
+        <DevRoleSwitcher />
+      </div>
+    );
   }
 
   return (
@@ -206,47 +180,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           )}
         </div>
 
-        {/* Right: Viewer Tier + Quick-Switch Portals + Avatar */}
-        <div className="flex items-center gap-2">
+        {/* Right: Viewer Tier + Avatar (clean viewer-only header) */}
+        <div className="flex items-center gap-2.5">
           <span className="rounded-md border border-[#2e2e32] bg-[#18181b] px-2.5 py-1 font-mono text-[11px] font-semibold tracking-wider text-[#f9fafb]">
             {user?.viewerTier || 'FREE'}
           </span>
-
-          <Link
-            href="/studio"
-            className={`hidden items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition lg:inline-flex ${
-              pathname.startsWith('/studio')
-                ? 'border-[#e50914] bg-[#e50914]/15 text-white'
-                : 'border-[#2e2e32] bg-[#18181b] text-[#a1a1aa] hover:bg-[#27272a] hover:text-white'
-            }`}
-          >
-            <Video className="h-3.5 w-3.5" />
-            Studio
-          </Link>
-
-          <Link
-            href="/advertiser"
-            className={`hidden items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition lg:inline-flex ${
-              pathname.startsWith('/advertiser')
-                ? 'border-[#e50914] bg-[#e50914]/15 text-white'
-                : 'border-[#2e2e32] bg-[#18181b] text-[#a1a1aa] hover:bg-[#27272a] hover:text-white'
-            }`}
-          >
-            <Megaphone className="h-3.5 w-3.5" />
-            Advertiser
-          </Link>
-
-          <Link
-            href="/admin"
-            className={`hidden items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition lg:inline-flex ${
-              pathname.startsWith('/admin')
-                ? 'border-[#e50914] bg-[#e50914]/15 text-white'
-                : 'border-[#2e2e32] bg-[#18181b] text-[#a1a1aa] hover:bg-[#27272a] hover:text-white'
-            }`}
-          >
-            <ShieldCheck className="h-3.5 w-3.5" />
-            Admin
-          </Link>
 
           {user ? (
             <div className="flex items-center gap-1.5 pl-1">
@@ -325,86 +263,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   </Link>
                 </nav>
               </div>
-
-              <div className="border-t border-[#2e2e32] pt-5">
-                <p className="mb-2 px-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#a1a1aa]">
-                  WORKSPACES
-                </p>
-                <nav className="space-y-1">
-                  <Link href="/studio" className={navItemClass(pathname.startsWith('/studio'))}>
-                    <Clapperboard className="h-4 w-4" />
-                    Channel Studio
-                  </Link>
-                  <Link
-                    href="/advertiser"
-                    className={navItemClass(pathname.startsWith('/advertiser'))}
-                  >
-                    <Megaphone className="h-4 w-4" />
-                    Advertiser Portal
-                  </Link>
-                  <Link href="/admin" className={navItemClass(pathname.startsWith('/admin'))}>
-                    <ShieldCheck className="h-4 w-4" />
-                    Admin Panel
-                  </Link>
-                </nav>
-              </div>
             </div>
-
-            {/* Pinned Bottom Dev Role Switcher (Figma-matched + Portal roles) */}
-            {process.env.NODE_ENV !== 'production' && (
-              <div className="mt-4 rounded-xl border border-[#2e2e32] bg-[#18181b] p-3">
-                <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#a1a1aa]">
-                  DEV ROLE SWITCHER
-                </p>
-                <div className="mt-2 flex items-center gap-1 border-b border-[#2e2e32] pb-2">
-                  {TIER_SWITCH_PRESETS.map((tier) => {
-                    const active =
-                      user?.role === 'VIEWER' && user?.viewerTier === tier.label;
-                    return (
-                      <button
-                        key={tier.label}
-                        type="button"
-                        disabled={switching !== null}
-                        onClick={() => void handleDevSwitch(tier.email)}
-                        className={`relative rounded px-2 py-1 text-[11px] font-semibold transition ${
-                          active ? 'text-[#f9fafb]' : 'text-[#a1a1aa] hover:text-white'
-                        }`}
-                      >
-                        {tier.label}
-                        {active && (
-                          <span className="absolute bottom-0 left-1/2 h-0.5 w-4 -translate-x-1/2 rounded-full bg-[#e50914]" />
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-                <div className="mt-2 flex flex-wrap gap-1">
-                  {ROLE_SWITCH_PRESETS.map((preset) => {
-                    const active = user?.email === preset.email;
-                    return (
-                      <button
-                        key={preset.email}
-                        type="button"
-                        disabled={switching !== null}
-                        onClick={() => void handleDevSwitch(preset.email)}
-                        className={`rounded px-1.5 py-0.5 text-[10px] font-medium transition ${
-                          active
-                            ? 'bg-[#e50914] text-white'
-                            : 'bg-[#27272a] text-[#a1a1aa] hover:text-white'
-                        }`}
-                      >
-                        {preset.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
           </aside>
         )}
 
         <main className="min-w-0 flex-1 bg-[#0f0f0f]">{children}</main>
       </div>
+      <DevRoleSwitcher />
     </div>
   );
 }

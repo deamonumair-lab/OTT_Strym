@@ -608,32 +608,32 @@ export default function AdvertiserPortalPage() {
     { id: 'credits', label: 'Strym Credits', icon: Wallet },
   ];
 
-  // Dedicated Advertiser Portal Top Header (NO Sidebar, "Advertiser Portal" under STRYM logo)
+  // Dedicated Advertiser Portal Top Header (clean Channel-Portal reference layout, zero clutter)
   const renderHeader = () => (
     <header className="sticky top-0 z-40 border-b border-[#2e2e32] bg-[#0f0f0f]/95 backdrop-blur-xl">
-      <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
-        {/* Left: STRYM Logo with "Advertiser Portal" directly underneath */}
-        <div className="flex items-center gap-4">
+      <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-6 px-4 sm:px-6 lg:px-8">
+        {/* Left: STRYM Logo with "Advertiser Portal" cleanly on 1 line underneath */}
+        <div className="flex shrink-0 items-center">
           <button
             type="button"
             onClick={() => setActiveTab('dashboard')}
             className="group flex items-center gap-2.5 text-left"
           >
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#e50914] text-white shadow-md shadow-[#e50914]/30 transition group-hover:scale-105">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#e50914] text-white shadow-md shadow-[#e50914]/30 transition group-hover:scale-105">
               <Play className="ml-0.5 h-4 w-4 fill-current" />
             </span>
             <div className="flex flex-col leading-none">
               <span className="font-display text-lg font-extrabold tracking-tight text-[#f9fafb]">
                 STRYM
               </span>
-              <span className="mt-0.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#a1a1aa]">
+              <span className="mt-0.5 whitespace-nowrap text-[10px] font-semibold uppercase tracking-[0.14em] text-[#a1a1aa]">
                 Advertiser Portal
               </span>
             </div>
           </button>
         </div>
 
-        {/* Center: Dedicated Advertiser Navigation Tabs */}
+        {/* Center: Clean Single-Line Advertiser Navigation Tabs */}
         {isAuthorized && (
           <nav className="hidden items-center gap-1 lg:flex">
             {headerTabs.map((tab) => {
@@ -644,14 +644,14 @@ export default function AdvertiserPortalPage() {
                   key={tab.id}
                   type="button"
                   onClick={() => setActiveTab(tab.id)}
-                  className={`relative flex items-center gap-2 rounded-lg px-3.5 py-2 text-[13px] font-semibold transition ${
+                  className={`relative flex items-center gap-2 whitespace-nowrap rounded-lg px-3.5 py-2 text-[13px] font-semibold transition ${
                     active
                       ? 'bg-[#27272a] text-[#f9fafb]'
                       : 'text-[#a1a1aa] hover:bg-[#18181b] hover:text-[#f9fafb]'
                   }`}
                 >
                   <Icon
-                    className={`h-4 w-4 ${
+                    className={`h-4 w-4 shrink-0 ${
                       active
                         ? tab.id === 'whats-hot'
                           ? 'text-[#f59e0b]'
@@ -669,32 +669,22 @@ export default function AdvertiserPortalPage() {
           </nav>
         )}
 
-        {/* Right: Live sync + Credits + Buy CTA + Dev Account Switcher + Profile */}
-        <div className="flex items-center gap-2.5">
+        {/* Right: Advertiser-only Controls (Credits Pill + Buy Credits + Profile) */}
+        <div className="flex shrink-0 items-center gap-2.5">
           {isAuthorized && (
             <>
-              <span
-                title={liveConnected ? 'Live auction sync connected' : 'Syncing...'}
-                className={`hidden items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider xl:inline-flex ${
-                  liveConnected
-                    ? 'border-[#22c55e]/30 bg-[#22c55e]/10 text-[#22c55e]'
-                    : 'border-[#2e2e32] bg-[#18181b] text-[#a1a1aa]'
-                }`}
-              >
-                <span
-                  className={`h-1.5 w-1.5 rounded-full ${
-                    liveConnected ? 'animate-pulse bg-[#22c55e]' : 'bg-[#71717a]'
-                  }`}
-                />
-                LIVE
-              </span>
-
               {wallet && (
                 <button
                   type="button"
                   onClick={() => setActiveTab('credits')}
-                  className="hidden items-center gap-1.5 rounded-lg border border-[#2e2e32] bg-[#18181b] px-3 py-1.5 text-xs font-semibold text-[#f9fafb] transition hover:border-[#f59e0b]/60 sm:inline-flex"
+                  title={liveConnected ? 'Live sync active — view Strym Credits' : 'View Strym Credits'}
+                  className="hidden items-center gap-2 whitespace-nowrap rounded-lg border border-[#2e2e32] bg-[#18181b] px-3 py-1.5 text-xs font-semibold text-[#f9fafb] transition hover:border-[#f59e0b]/60 sm:inline-flex"
                 >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      liveConnected ? 'bg-[#22c55e]' : 'bg-[#71717a]'
+                    }`}
+                  />
                   <Coins className="h-3.5 w-3.5 text-[#f59e0b]" />
                   <span className="font-mono">{wallet.creditsBalance.toLocaleString()} Cr</span>
                 </button>
@@ -703,46 +693,13 @@ export default function AdvertiserPortalPage() {
               <button
                 type="button"
                 onClick={() => setBuyCreditsOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#e50914] px-3.5 py-2 text-xs font-semibold text-white shadow-sm shadow-[#e50914]/30 transition hover:bg-[#f6121d]"
+                className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#e50914] px-3.5 py-2 text-xs font-semibold text-white shadow-sm shadow-[#e50914]/30 transition hover:bg-[#f6121d]"
               >
                 <Plus className="h-3.5 w-3.5" />
                 Buy Credits
               </button>
             </>
           )}
-
-          {/* Compact Dev Advertiser Switcher (dev mode only) */}
-          {process.env.NODE_ENV !== 'production' && (
-            <div className="hidden items-center gap-1 rounded-lg border border-[#2e2e32] bg-[#18181b] p-1 md:flex">
-              {ADVERTISER_DEV_ACCOUNTS.map((acc) => {
-                const active = user?.email === acc.email;
-                return (
-                  <button
-                    key={acc.email}
-                    type="button"
-                    disabled={switchingAccount}
-                    onClick={() => void handleSwitchAdvertiser(acc.email)}
-                    className={`rounded px-2 py-1 text-[10px] font-semibold transition ${
-                      active
-                        ? 'bg-[#e50914] text-white'
-                        : 'text-[#a1a1aa] hover:bg-[#27272a] hover:text-white'
-                    }`}
-                  >
-                    {acc.label.replace('Adv: ', '')}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          <Link
-            href="/"
-            title="Switch to Strym Viewer Site"
-            className="hidden items-center gap-1 rounded-lg border border-[#2e2e32] bg-[#18181b] px-2.5 py-1.5 text-[11px] font-medium text-[#a1a1aa] transition hover:bg-[#27272a] hover:text-white sm:inline-flex"
-          >
-            <Tv className="h-3.5 w-3.5" />
-            Viewer
-          </Link>
 
           {user ? (
             <div className="flex items-center gap-2 pl-1">
@@ -764,7 +721,7 @@ export default function AdvertiserPortalPage() {
           ) : (
             <Link
               href="/login"
-              className="rounded-lg bg-[#e50914] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#f6121d]"
+              className="whitespace-nowrap rounded-lg bg-[#e50914] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#f6121d]"
             >
               Sign In
             </Link>
@@ -1749,6 +1706,14 @@ export default function AdvertiserPortalPage() {
 
             {/* Leaderboard Cards */}
             <div className="space-y-3">
+              {filteredWhatsHot.length > 0 && (
+                <div className="hidden px-4 text-[10px] font-semibold uppercase tracking-wider text-[#71717a] lg:grid lg:grid-cols-[minmax(0,1fr)_320px_156px] lg:items-center lg:gap-6">
+                  <span>Show / Reach</span>
+                  <span>Viewer Sentiment</span>
+                  <span className="text-right">Action</span>
+                </div>
+              )}
+
               {filteredWhatsHot.map((item, idx) => {
                 const total = Math.max(1, item.ratings.total);
                 const dblPct = Math.round((item.ratings.doubleThumbsUp / total) * 100);
@@ -1758,11 +1723,11 @@ export default function AdvertiserPortalPage() {
                 return (
                   <div
                     key={item.videoId}
-                    className="flex flex-col gap-4 rounded-2xl border border-[#2e2e32] bg-[#18181b] p-4 transition hover:border-[#3f3f46] lg:flex-row lg:items-center lg:justify-between"
+                    className="grid grid-cols-1 gap-4 rounded-2xl border border-[#2e2e32] bg-[#18181b] p-4 transition hover:border-[#3f3f46] lg:grid-cols-[minmax(0,1fr)_320px_156px] lg:items-center lg:gap-6"
                   >
                     {/* Left: Rank + Poster + Meta */}
                     <div className="flex min-w-0 items-center gap-4">
-                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#0f0f0f] font-display text-base font-extrabold text-[#f59e0b]">
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#0f0f0f] font-display text-base font-extrabold tabular-nums text-[#f59e0b]">
                         #{idx + 1}
                       </div>
                       <img
@@ -1777,16 +1742,16 @@ export default function AdvertiserPortalPage() {
                         alt={item.title}
                         className="h-16 w-28 shrink-0 rounded-lg border border-[#2e2e32] object-cover"
                       />
-                      <div className="min-w-0">
+                      <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <h3 className="truncate text-sm font-bold text-[#f9fafb]">
                             {item.title}
                           </h3>
-                          <span className="rounded bg-[#27272a] px-2 py-0.5 text-[10px] font-semibold text-[#d4d4d8]">
+                          <span className="shrink-0 rounded bg-[#27272a] px-2 py-0.5 text-[10px] font-semibold text-[#d4d4d8]">
                             {item.type.replace('_', ' ')}
                           </span>
                           <span
-                            className={`rounded px-2 py-0.5 text-[10px] font-bold ${
+                            className={`shrink-0 rounded px-2 py-0.5 text-[10px] font-bold ${
                               item.dealType === 'LICENSED'
                                 ? 'bg-[#e50914]/15 text-[#ff6b72]'
                                 : 'bg-[#14b8a6]/15 text-[#2dd4bf]'
@@ -1797,10 +1762,10 @@ export default function AdvertiserPortalPage() {
                               : `Partner Rev-Share (${item.revenueSharePercent}%)`}
                           </span>
                         </div>
-                        <p className="mt-1 text-xs text-[#a1a1aa]">
+                        <p className="mt-1 truncate text-xs text-[#a1a1aa]">
                           {item.channel?.name || 'Strym Original'}
                           {item.series ? ` • Series: ${item.series.title}` : ''} •{' '}
-                          <strong className="text-[#f9fafb]">
+                          <strong className="tabular-nums text-[#f9fafb]">
                             {item.viewCount.toLocaleString()} views
                           </strong>
                           {item.topCpmCredits ? ` • Top Active Bid: ${item.topCpmCredits} Cr CPM` : ''}
@@ -1808,13 +1773,13 @@ export default function AdvertiserPortalPage() {
                       </div>
                     </div>
 
-                    {/* Center: Viewer Thumbs Rating Sentiment */}
-                    <div className="w-full shrink-0 lg:w-80">
+                    {/* Center: Viewer Thumbs Rating Sentiment (Fixed 320px column) */}
+                    <div className="w-full min-w-0">
                       <div className="flex items-center justify-between text-[11px]">
-                        <div className="flex items-center gap-3">
+                        <div className="flex items-center gap-3 tabular-nums">
                           <span
                             title="Double Thumbs Up (Loved it!)"
-                            className="inline-flex items-center gap-1 font-bold text-[#f59e0b]"
+                            className="inline-flex min-w-[34px] items-center gap-1 font-bold text-[#f59e0b]"
                           >
                             <span className="flex items-center">
                               <ThumbsUp className="h-3.5 w-3.5" />
@@ -1824,26 +1789,26 @@ export default function AdvertiserPortalPage() {
                           </span>
                           <span
                             title="Thumbs Up (Liked)"
-                            className="inline-flex items-center gap-1 font-semibold text-[#22c55e]"
+                            className="inline-flex min-w-[26px] items-center gap-1 font-semibold text-[#22c55e]"
                           >
                             <ThumbsUp className="h-3.5 w-3.5" />
                             {item.ratings.thumbsUp}
                           </span>
                           <span
                             title="Thumbs Down"
-                            className="inline-flex items-center gap-1 font-semibold text-[#71717a]"
+                            className="inline-flex min-w-[26px] items-center gap-1 font-semibold text-[#71717a]"
                           >
                             <ThumbsDown className="h-3.5 w-3.5" />
                             {item.ratings.thumbsDown}
                           </span>
                         </div>
-                        <span className="rounded-full bg-[#22c55e]/15 px-2 py-0.5 text-[10px] font-bold text-[#22c55e]">
+                        <span className="shrink-0 rounded-full bg-[#22c55e]/15 px-2 py-0.5 text-[10px] font-bold tabular-nums text-[#22c55e]">
                           {item.ratings.approvalRate}% Positive
                         </span>
                       </div>
 
                       {/* Stacked Sentiment Bar */}
-                      <div className="mt-2 flex h-2 overflow-hidden rounded-full bg-[#27272a]">
+                      <div className="mt-2 flex h-2 w-full overflow-hidden rounded-full bg-[#27272a]">
                         <div
                           className="bg-[#f59e0b]"
                           style={{ width: `${dblPct}%` }}
@@ -1860,14 +1825,14 @@ export default function AdvertiserPortalPage() {
                           title={`Thumbs Down: ${downPct}%`}
                         />
                       </div>
-                      <p className="mt-1 text-[10px] text-[#71717a]">
+                      <p className="mt-1 tabular-nums text-[10px] text-[#71717a]">
                         {item.ratings.total} viewer ratings • {item.ratings.loveRate}% Double Thumbs
                         Up
                       </p>
                     </div>
 
-                    {/* Right: Direct Target CTA */}
-                    <div className="flex shrink-0 items-center gap-2">
+                    {/* Right: Direct Target CTA (Fixed 156px column) */}
+                    <div className="flex items-center lg:justify-end">
                       <button
                         type="button"
                         onClick={() =>
@@ -1886,9 +1851,9 @@ export default function AdvertiserPortalPage() {
                             cpmCredits: item.topCpmCredits ? item.topCpmCredits + 2 : 20,
                           })
                         }
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#e50914] px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-[#f6121d]"
+                        className="inline-flex w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-[#e50914] px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-[#f6121d] lg:w-auto"
                       >
-                        <Target className="h-3.5 w-3.5" />
+                        <Target className="h-3.5 w-3.5 shrink-0" />
                         Target This Show
                       </button>
                     </div>
